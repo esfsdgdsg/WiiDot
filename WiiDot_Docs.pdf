@@ -1,0 +1,303 @@
+%PDF-1.4
+1 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>
+endobj
+2 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>
+endobj
+3 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Courier >>
+endobj
+4 0 obj
+<< /Type /Pages /Kids [6 0 R 8 0 R 10 0 R 12 0 R] /Count 4 >>
+endobj
+5 0 obj
+<< /Length 3782 >>
+stream
+0.07 0.11 0.19 rg 0 650 612 142 re f
+0.18 0.62 0.96 rg 0 645 612 5 re f
+0.13 0.22 0.36 rg 40 752 175 18 re f
+BT /F2 8.5 Tf 0.45 0.82 1.0 rg 48 758 Td (WIIDOT v0.1  |  GODOT 4.9 WII) Tj ET
+BT /F2 26 Tf 1 1 1 rg 40 714 Td (WiiDot Developer Manual) Tj ET
+BT /F1 11 Tf 0.76 0.84 0.94 rg 40 692 Td (Modern TEV Renderer, WiiMote & GameCube API, and Nintendo Wii Export Guide) Tj ET
+BT /F1 9 Tf 0.55 0.68 0.82 rg 40 668 Td (Target: Nintendo Wii / Dolphin Emulator  |  Architecture: PowerPC 750 (ppc32)  |  GX TEV) Tj ET
+0.88 0.90 0.94 RG 0.7 w 40 42 m 572 42 l S
+BT /F1 8 Tf 0.50 0.55 0.62 rg 40 28 Td (WiiDot v0.1 - Built on Godot Engine 4.9 + devkitPPC / libogc) Tj ET
+BT /F1 8 Tf 0.50 0.55 0.62 rg 530 28 Td (1 / 4) Tj ET
+0.18 0.62 0.96 rg 40 610 4 15 re f
+BT /F2 13 Tf 0.08 0.14 0.24 rg 52 613 Td (1. Engine Capabilities) Tj ET
+0.90 0.92 0.95 RG 0.6 w 40 605 m 572 605 l S
+BT /F1 9.5 Tf 0.18 0.21 0.26 rg 40 590 Td (WiiDot compiles real Godot 4.9 projects into standalone Nintendo Wii .dol executables runnable) Tj ET
+BT /F1 9.5 Tf 0.18 0.21 0.26 rg 40 576 Td (on Dolphin Emulator and real Wii hardware \(Homebrew Channel\) with full GDScript execution.) Tj ET
+0.18 0.62 0.96 rg 46 560 3.5 3.5 re f
+BT /F2 9.5 Tf 0.10 0.14 0.22 rg 56 558 Td (Modern TEV Renderer:) Tj ET
+BT /F1 9.5 Tf 0.22 0.25 0.30 rg 166 558 Td (Hardware GX 2-stage pipeline \(textures, 4 lights, fog, emission, 60 FPS\).) Tj ET
+0.18 0.62 0.96 rg 46 545 3.5 3.5 re f
+BT /F2 9.5 Tf 0.10 0.14 0.22 rg 56 543 Td (3D & Imported Models:) Tj ET
+BT /F1 9.5 Tf 0.22 0.25 0.30 rg 171 543 Td (MeshInstance3D, MultiMeshInstance3D, .glb/.gltf, auto-mipmapped BC1-BC7.) Tj ET
+0.18 0.62 0.96 rg 46 530 3.5 3.5 re f
+BT /F2 9.5 Tf 0.10 0.14 0.22 rg 56 528 Td (2D & Real Fonts:) Tj ET
+BT /F1 9.5 Tf 0.22 0.25 0.30 rg 145 528 Td (Sprite2D, AnimatedSprite2D, triangulated Polygon2D, FreeType .ttf/.otf fonts.) Tj ET
+0.18 0.62 0.96 rg 46 515 3.5 3.5 re f
+BT /F2 9.5 Tf 0.10 0.14 0.22 rg 56 513 Td (Particles & UI:) Tj ET
+BT /F1 9.5 Tf 0.22 0.25 0.30 rg 140 513 Td (CPUParticles2D/3D, Button, CheckBox, HSlider, LineEdit, Label, ProgressBar.) Tj ET
+0.18 0.62 0.96 rg 46 500 3.5 3.5 re f
+BT /F2 9.5 Tf 0.10 0.14 0.22 rg 56 498 Td (Physics & Audio:) Tj ET
+BT /F1 9.5 Tf 0.22 0.25 0.30 rg 145 498 Td (Full 2D/3D Godot Physics + Wii ASND hardware DSP \(WAV, OGG Vorbis, MP3\).) Tj ET
+0.18 0.62 0.96 rg 46 485 3.5 3.5 re f
+BT /F2 9.5 Tf 0.10 0.14 0.22 rg 56 483 Td (Multiple Scenes:) Tj ET
+BT /F1 9.5 Tf 0.22 0.25 0.30 rg 145 483 Td (change_scene_to_file\(\), PackedScene.instantiate\(\), preload\(\), Autoloads.) Tj ET
+0.18 0.62 0.96 rg 40 458 4 15 re f
+BT /F2 13 Tf 0.08 0.14 0.24 rg 52 461 Td (2. Exporting to Nintendo Wii \(.dol\)) Tj ET
+0.90 0.92 0.95 RG 0.6 w 40 453 m 572 453 l S
+BT /F1 9.5 Tf 0.18 0.21 0.26 rg 40 438 Td (1. Open Project -> Export -> Add... -> Nintendo Wii.) Tj ET
+BT /F1 9.5 Tf 0.18 0.21 0.26 rg 40 424 Td (2. Set Title, Author, Aspect Ratio \(16:9 / 4:3\), Video Mode, and Quality Preset.) Tj ET
+BT /F1 9.5 Tf 0.18 0.21 0.26 rg 40 410 Td (3. Click Export Project... and save as boot.dol.) Tj ET
+BT /F1 9.5 Tf 0.18 0.21 0.26 rg 40 396 Td (4. Launch boot.dol in Dolphin, or copy boot.dol + meta.xml to sd:/apps/<game>/ on Wii.) Tj ET
+0.93 0.97 1.00 rg 40 327 532 65 re f
+0.14 0.52 0.88 rg 40 327 4 65 re f
+BT /F2 9 Tf 0.09 0.32 0.60 rg 52 380 Td (SD Card Offloading for Games Over 24 MB) Tj ET
+BT /F1 8.8 Tf 0.16 0.22 0.30 rg 52 366 Td (By default, game.pck is embedded inside boot.dol \(Wii 64 MB MEM2\) for single-file portability.) Tj ET
+BT /F1 8.8 Tf 0.16 0.22 0.30 rg 52 353 Td (For large projects \(>24 MB\), uncheck Packaging -> Embed Pck In Dol \(packaging/embed_pck_in_dol\)) Tj ET
+BT /F1 8.8 Tf 0.16 0.22 0.30 rg 52 340 Td (and copy both boot.dol and game.pck into the same folder on your Wii SD card.) Tj ET
+endstream
+endobj
+6 0 obj
+<< /Type /Page /Parent 4 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 1 0 R /F2 2 0 R /F3 3 0 R >> >> /Contents 5 0 R >>
+endobj
+7 0 obj
+<< /Length 3951 >>
+stream
+0.07 0.11 0.19 rg 0 748 612 44 re f
+0.18 0.62 0.96 rg 0 745 612 3 re f
+BT /F2 11 Tf 1 1 1 rg 40 765 Td (WiiDot) Tj ET
+BT /F1 10 Tf 0.72 0.82 0.94 rg 92 765 Td (|   WiiMote IR Pointer & Custom Cursor API) Tj ET
+BT /F1 9 Tf 0.65 0.76 0.88 rg 524 765 Td (Page 2 / 4) Tj ET
+0.88 0.90 0.94 RG 0.7 w 40 42 m 572 42 l S
+BT /F1 8 Tf 0.50 0.55 0.62 rg 40 28 Td (WiiDot v0.1 - Built on Godot Engine 4.9 + devkitPPC / libogc) Tj ET
+BT /F1 8 Tf 0.50 0.55 0.62 rg 530 28 Td (2 / 4) Tj ET
+0.18 0.62 0.96 rg 40 708 4 15 re f
+BT /F2 13 Tf 0.08 0.14 0.24 rg 52 711 Td (3. IR Pointer & Custom Cursor Icon) Tj ET
+0.90 0.92 0.95 RG 0.6 w 40 703 m 572 703 l S
+BT /F1 9.5 Tf 0.18 0.21 0.26 rg 40 688 Td (Access the built-in singleton via Engine.get_singleton\("WiiMote"\) in any GDScript file.) Tj ET
+0.11 0.17 0.28 rg 40 666 532 18 re f
+BT /F2 8.5 Tf 1 1 1 rg 48 672 Td (Method / Constant) Tj ET
+BT /F2 8.5 Tf 1 1 1 rg 305 672 Td (Description) Tj ET
+BT /F3 8 Tf 0.08 0.28 0.54 rg 48 651 Td (set_ir_cursor_visible\(visible: bool\)) Tj ET
+BT /F1 8.5 Tf 0.20 0.23 0.28 rg 305 651 Td (Shows or hides the on-screen IR pointer cursor.) Tj ET
+0.96 0.97 0.99 rg 40 630 532 16 re f
+BT /F3 8 Tf 0.08 0.28 0.54 rg 48 635 Td (is_ir_cursor_visible\(\) -> bool) Tj ET
+BT /F1 8.5 Tf 0.20 0.23 0.28 rg 305 635 Td (Returns true if the IR cursor is currently visible.) Tj ET
+BT /F3 8 Tf 0.08 0.28 0.54 rg 48 619 Td (set_ir_cursor_texture\(tex, hotspot\)) Tj ET
+BT /F1 8.5 Tf 0.20 0.23 0.28 rg 305 619 Td (Replaces crosshair with any Texture2D + pixel hotspot.) Tj ET
+0.96 0.97 0.99 rg 40 598 532 16 re f
+BT /F3 8 Tf 0.08 0.28 0.54 rg 48 603 Td (clear_ir_cursor_texture\(\)) Tj ET
+BT /F1 8.5 Tf 0.20 0.23 0.28 rg 305 603 Td (Restores the built-in crosshair cursor.) Tj ET
+BT /F3 8 Tf 0.08 0.28 0.54 rg 48 587 Td (set_ir_cursor_size\(size: float\)) Tj ET
+BT /F1 8.5 Tf 0.20 0.23 0.28 rg 305 587 Td (Scales crosshair or custom icon \(default 12.0\).) Tj ET
+0.96 0.97 0.99 rg 40 566 532 16 re f
+BT /F3 8 Tf 0.08 0.28 0.54 rg 48 571 Td (set_ir_cursor_color\(color: Color\)) Tj ET
+BT /F1 8.5 Tf 0.20 0.23 0.28 rg 305 571 Td (Tints the crosshair or custom cursor texture.) Tj ET
+BT /F3 8 Tf 0.08 0.28 0.54 rg 48 555 Td (set_ir_cursor_smoothing\(f: float\)) Tj ET
+BT /F1 8.5 Tf 0.20 0.23 0.28 rg 305 555 Td (0.0 \(raw\) to 0.95 \(smooth\), default 0.35.) Tj ET
+0.96 0.97 0.99 rg 40 534 532 16 re f
+BT /F3 8 Tf 0.08 0.28 0.54 rg 48 539 Td (get_smoothed_ir_position\(ch\) -> Vec2) Tj ET
+BT /F1 8.5 Tf 0.20 0.23 0.28 rg 305 539 Td (Returns smoothed IR screen position \(640x480\).) Tj ET
+BT /F3 8 Tf 0.08 0.28 0.54 rg 48 523 Td (get_ir_position\(ch\) -> Vector2) Tj ET
+BT /F1 8.5 Tf 0.20 0.23 0.28 rg 305 523 Td (Returns raw IR screen position.) Tj ET
+0.96 0.97 0.99 rg 40 502 532 16 re f
+BT /F3 8 Tf 0.08 0.28 0.54 rg 48 507 Td (is_ir_valid\(ch\) -> bool) Tj ET
+BT /F1 8.5 Tf 0.20 0.23 0.28 rg 305 507 Td (True when Wii Remote IR sensor sees the sensor bar.) Tj ET
+BT /F3 8 Tf 0.08 0.28 0.54 rg 48 491 Td (get_ir_angle\(ch\) / get_ir_distance\(ch\)) Tj ET
+BT /F1 8.5 Tf 0.20 0.23 0.28 rg 305 491 Td (Returns pointer roll angle \(deg\) and distance \(m\).) Tj ET
+0.86 0.89 0.94 RG 0.5 w 40 485 m 572 485 l S
+0.95 0.96 0.98 rg 40 372 532 104 re f
+0.18 0.62 0.96 rg 40 372 3 104 re f
+0.86 0.89 0.94 RG 0.5 w 40 372 532 104 re S
+BT /F2 8 Tf 0.35 0.45 0.58 rg 52 464 Td (GDSCRIPT EXAMPLE: CUSTOM POINTER ICON) Tj ET
+BT /F3 8.5 Tf 0.08 0.12 0.18 rg 52 450 Td (func _ready\(\) -> void:) Tj ET
+BT /F3 8.5 Tf 0.08 0.12 0.18 rg 52 437 Td (    if Engine.has_singleton\("WiiMote"\):) Tj ET
+BT /F3 8.5 Tf 0.08 0.12 0.18 rg 52 424 Td (        var wm = Engine.get_singleton\("WiiMote"\)) Tj ET
+BT /F3 8.5 Tf 0.08 0.12 0.18 rg 52 411 Td (        wm.set_ir_cursor_texture\(preload\("res://cursor_hand.png"\), Vector2\(6, 2\)\)) Tj ET
+BT /F3 8.5 Tf 0.08 0.12 0.18 rg 52 398 Td (        wm.set_ir_cursor_smoothing\(0.45\)) Tj ET
+BT /F3 8.5 Tf 0.08 0.12 0.18 rg 52 385 Td (        wm.set_ir_cursor_visible\(true\)) Tj ET
+endstream
+endobj
+8 0 obj
+<< /Type /Page /Parent 4 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 1 0 R /F2 2 0 R /F3 3 0 R >> >> /Contents 7 0 R >>
+endobj
+9 0 obj
+<< /Length 4969 >>
+stream
+0.07 0.11 0.19 rg 0 748 612 44 re f
+0.18 0.62 0.96 rg 0 745 612 3 re f
+BT /F2 11 Tf 1 1 1 rg 40 765 Td (WiiDot) Tj ET
+BT /F1 10 Tf 0.72 0.82 0.94 rg 92 765 Td (|   Wii Remote & GameCube Controller API) Tj ET
+BT /F1 9 Tf 0.65 0.76 0.88 rg 524 765 Td (Page 3 / 4) Tj ET
+0.88 0.90 0.94 RG 0.7 w 40 42 m 572 42 l S
+BT /F1 8 Tf 0.50 0.55 0.62 rg 40 28 Td (WiiDot v0.1 - Built on Godot Engine 4.9 + devkitPPC / libogc) Tj ET
+BT /F1 8 Tf 0.50 0.55 0.62 rg 530 28 Td (3 / 4) Tj ET
+0.18 0.62 0.96 rg 40 708 4 15 re f
+BT /F2 13 Tf 0.08 0.14 0.24 rg 52 711 Td (4. Wii Remote & Extensions \(Channels 0 - 3\)) Tj ET
+0.90 0.92 0.95 RG 0.6 w 40 703 m 572 703 l S
+0.11 0.17 0.28 rg 40 684 532 18 re f
+BT /F2 8.5 Tf 1 1 1 rg 48 690 Td (Method / Constant) Tj ET
+BT /F2 8.5 Tf 1 1 1 rg 305 690 Td (Description) Tj ET
+BT /F3 8 Tf 0.08 0.28 0.54 rg 48 669 Td (is_controller_connected\(ch\) -> bool) Tj ET
+BT /F1 8.5 Tf 0.20 0.23 0.28 rg 305 669 Td (True if Wii Remote is connected on channel 0-3.) Tj ET
+0.96 0.97 0.99 rg 40 648 532 16 re f
+BT /F3 8 Tf 0.08 0.28 0.54 rg 48 653 Td (get_connected_count\(\) -> int) Tj ET
+BT /F1 8.5 Tf 0.20 0.23 0.28 rg 305 653 Td (Number of currently connected Wii Remotes.) Tj ET
+BT /F3 8 Tf 0.08 0.28 0.54 rg 48 637 Td (is_button_pressed\(ch, btn\) -> bool) Tj ET
+BT /F1 8.5 Tf 0.20 0.23 0.28 rg 305 637 Td (True while button is held \(BUTTON_A..BUTTON_HOME\).) Tj ET
+0.96 0.97 0.99 rg 40 616 532 16 re f
+BT /F3 8 Tf 0.08 0.28 0.54 rg 48 621 Td (is_button_just_pressed\(ch, btn\)) Tj ET
+BT /F1 8.5 Tf 0.20 0.23 0.28 rg 305 621 Td (True on the single frame the button was pressed.) Tj ET
+BT /F3 8 Tf 0.08 0.28 0.54 rg 48 605 Td (is_button_just_released\(ch, btn\)) Tj ET
+BT /F1 8.5 Tf 0.20 0.23 0.28 rg 305 605 Td (True on the single frame the button was released.) Tj ET
+0.96 0.97 0.99 rg 40 584 532 16 re f
+BT /F3 8 Tf 0.08 0.28 0.54 rg 48 589 Td (get_accelerometer\(ch\) -> Vector3) Tj ET
+BT /F1 8.5 Tf 0.20 0.23 0.28 rg 305 589 Td (Raw accelerometer vector \(X, Y, Z\).) Tj ET
+BT /F3 8 Tf 0.08 0.28 0.54 rg 48 573 Td (get_orientation\(ch\) -> Vector3) Tj ET
+BT /F1 8.5 Tf 0.20 0.23 0.28 rg 305 573 Td (Pitch, Roll, Yaw orientation in degrees.) Tj ET
+0.96 0.97 0.99 rg 40 552 532 16 re f
+BT /F3 8 Tf 0.08 0.28 0.54 rg 48 557 Td (get_extension_type\(ch\) -> int) Tj ET
+BT /F1 8.5 Tf 0.20 0.23 0.28 rg 305 557 Td (EXT_NONE, EXT_NUNCHUK, EXT_CLASSIC, EXT_MOTION_PLUS.) Tj ET
+BT /F3 8 Tf 0.08 0.28 0.54 rg 48 541 Td (get_nunchuk_stick\(ch\) -> Vector2) Tj ET
+BT /F1 8.5 Tf 0.20 0.23 0.28 rg 305 541 Td (Nunchuk analog stick \(-1.0 to 1.0\).) Tj ET
+0.96 0.97 0.99 rg 40 520 532 16 re f
+BT /F3 8 Tf 0.08 0.28 0.54 rg 48 525 Td (get_classic_left_stick / right_stick) Tj ET
+BT /F1 8.5 Tf 0.20 0.23 0.28 rg 305 525 Td (Classic Controller dual analog sticks.) Tj ET
+BT /F3 8 Tf 0.08 0.28 0.54 rg 48 509 Td (set_rumble\(ch, on\) / rumble_pulse\(ch,ms\)) Tj ET
+BT /F1 8.5 Tf 0.20 0.23 0.28 rg 305 509 Td (Toggle rumble or trigger a timed pulse in ms.) Tj ET
+0.96 0.97 0.99 rg 40 488 532 16 re f
+BT /F3 8 Tf 0.08 0.28 0.54 rg 48 493 Td (get_battery_level\(ch\) / set_leds\(ch,m\)) Tj ET
+BT /F1 8.5 Tf 0.20 0.23 0.28 rg 305 493 Td (Read battery \(0.0-1.0\) and set LED bitmask \(1-15\).) Tj ET
+0.86 0.89 0.94 RG 0.5 w 40 487 m 572 487 l S
+0.18 0.62 0.96 rg 40 458 4 15 re f
+BT /F2 13 Tf 0.08 0.14 0.24 rg 52 461 Td (5. GameCube Controllers \(Ports 0 - 3\)) Tj ET
+0.90 0.92 0.95 RG 0.6 w 40 453 m 572 453 l S
+0.11 0.17 0.28 rg 40 434 532 18 re f
+BT /F2 8.5 Tf 1 1 1 rg 48 440 Td (Method / Constant) Tj ET
+BT /F2 8.5 Tf 1 1 1 rg 305 440 Td (Description) Tj ET
+BT /F3 8 Tf 0.08 0.28 0.54 rg 48 419 Td (is_gc_connected\(port\) -> bool) Tj ET
+BT /F1 8.5 Tf 0.20 0.23 0.28 rg 305 419 Td (True if a GameCube controller is plugged into port 0-3.) Tj ET
+0.96 0.97 0.99 rg 40 398 532 16 re f
+BT /F3 8 Tf 0.08 0.28 0.54 rg 48 403 Td (is_gc_button_pressed\(port, btn\)) Tj ET
+BT /F1 8.5 Tf 0.20 0.23 0.28 rg 305 403 Td (Held state for GC_A, GC_B, GC_X, GC_Y, GC_START, etc.) Tj ET
+BT /F3 8 Tf 0.08 0.28 0.54 rg 48 387 Td (is_gc_button_just_pressed\(port, btn\)) Tj ET
+BT /F1 8.5 Tf 0.20 0.23 0.28 rg 305 387 Td (Just-pressed state for GameCube buttons.) Tj ET
+0.96 0.97 0.99 rg 40 366 532 16 re f
+BT /F3 8 Tf 0.08 0.28 0.54 rg 48 371 Td (get_gc_stick\(port\) -> Vector2) Tj ET
+BT /F1 8.5 Tf 0.20 0.23 0.28 rg 305 371 Td (Main analog stick \(-1.0 to 1.0\).) Tj ET
+BT /F3 8 Tf 0.08 0.28 0.54 rg 48 355 Td (get_gc_c_stick\(port\) -> Vector2) Tj ET
+BT /F1 8.5 Tf 0.20 0.23 0.28 rg 305 355 Td (Yellow C-Stick \(-1.0 to 1.0\).) Tj ET
+0.96 0.97 0.99 rg 40 334 532 16 re f
+BT /F3 8 Tf 0.08 0.28 0.54 rg 48 339 Td (get_gc_triggers\(port\) -> Vector2) Tj ET
+BT /F1 8.5 Tf 0.20 0.23 0.28 rg 305 339 Td (Analog L \(x\) and R \(y\) triggers \(0.0 to 1.0\).) Tj ET
+BT /F3 8 Tf 0.08 0.28 0.54 rg 48 323 Td (set_gc_rumble\(port, enabled: bool\)) Tj ET
+BT /F1 8.5 Tf 0.20 0.23 0.28 rg 305 323 Td (Enables or disables GameCube controller rumble.) Tj ET
+0.86 0.89 0.94 RG 0.5 w 40 317 m 572 317 l S
+endstream
+endobj
+10 0 obj
+<< /Type /Page /Parent 4 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 1 0 R /F2 2 0 R /F3 3 0 R >> >> /Contents 9 0 R >>
+endobj
+11 0 obj
+<< /Length 4776 >>
+stream
+0.07 0.11 0.19 rg 0 748 612 44 re f
+0.18 0.62 0.96 rg 0 745 612 3 re f
+BT /F2 11 Tf 1 1 1 rg 40 765 Td (WiiDot) Tj ET
+BT /F1 10 Tf 0.72 0.82 0.94 rg 92 765 Td (|   Wii Hardware, Debug HUD & Optimization) Tj ET
+BT /F1 9 Tf 0.65 0.76 0.88 rg 524 765 Td (Page 4 / 4) Tj ET
+0.88 0.90 0.94 RG 0.7 w 40 42 m 572 42 l S
+BT /F1 8 Tf 0.50 0.55 0.62 rg 40 28 Td (WiiDot v0.1 - Built on Godot Engine 4.9 + devkitPPC / libogc) Tj ET
+BT /F1 8 Tf 0.50 0.55 0.62 rg 530 28 Td (4 / 4) Tj ET
+0.18 0.62 0.96 rg 40 708 4 15 re f
+BT /F2 13 Tf 0.08 0.14 0.24 rg 52 711 Td (6. Live Debug HUD & Hardware Queries) Tj ET
+0.90 0.92 0.95 RG 0.6 w 40 703 m 572 703 l S
+0.11 0.17 0.28 rg 40 684 532 18 re f
+BT /F2 8.5 Tf 1 1 1 rg 48 690 Td (Method / Constant) Tj ET
+BT /F2 8.5 Tf 1 1 1 rg 305 690 Td (Description) Tj ET
+BT /F3 8 Tf 0.08 0.28 0.54 rg 48 669 Td (set_debug_overlay_visible\(on: bool\)) Tj ET
+BT /F1 8.5 Tf 0.20 0.23 0.28 rg 305 669 Td (Toggles live Modern TEV FPS / MEM1 / MEM2 HUD.) Tj ET
+0.96 0.97 0.99 rg 40 648 532 16 re f
+BT /F3 8 Tf 0.08 0.28 0.54 rg 48 653 Td (is_debug_overlay_visible\(\) -> bool) Tj ET
+BT /F1 8.5 Tf 0.20 0.23 0.28 rg 305 653 Td (Returns true when the debug HUD is active.) Tj ET
+BT /F3 8 Tf 0.08 0.28 0.54 rg 48 637 Td (is_widescreen\(\) -> bool) Tj ET
+BT /F1 8.5 Tf 0.20 0.23 0.28 rg 305 637 Td (True when Wii is configured for 16:9 aspect ratio.) Tj ET
+0.96 0.97 0.99 rg 40 616 532 16 re f
+BT /F3 8 Tf 0.08 0.28 0.54 rg 48 621 Td (is_progressive_480p\(\) -> bool) Tj ET
+BT /F1 8.5 Tf 0.20 0.23 0.28 rg 305 621 Td (True when 480p progressive scan is active.) Tj ET
+BT /F3 8 Tf 0.08 0.28 0.54 rg 48 605 Td (get_tv_region\(\) -> String) Tj ET
+BT /F1 8.5 Tf 0.20 0.23 0.28 rg 305 605 Td (Returns "NTSC", "PAL", "MPAL", or "DESKTOP".) Tj ET
+0.96 0.97 0.99 rg 40 584 532 16 re f
+BT /F3 8 Tf 0.08 0.28 0.54 rg 48 589 Td (is_sd_mounted\(\) -> bool) Tj ET
+BT /F1 8.5 Tf 0.20 0.23 0.28 rg 305 589 Td (True if the Wii SD card FAT filesystem is mounted.) Tj ET
+BT /F3 8 Tf 0.08 0.28 0.54 rg 48 573 Td (get_free_mem1_bytes\(\) -> int) Tj ET
+BT /F1 8.5 Tf 0.20 0.23 0.28 rg 305 573 Td (Free bytes remaining in 24 MB MEM1 arena.) Tj ET
+0.96 0.97 0.99 rg 40 552 532 16 re f
+BT /F3 8 Tf 0.08 0.28 0.54 rg 48 557 Td (get_free_mem2_bytes\(\) -> int) Tj ET
+BT /F1 8.5 Tf 0.20 0.23 0.28 rg 305 557 Td (Free bytes remaining in 64 MB MEM2 arena.) Tj ET
+BT /F3 8 Tf 0.08 0.28 0.54 rg 48 541 Td (return_to_loader\(\)) Tj ET
+BT /F1 8.5 Tf 0.20 0.23 0.28 rg 305 541 Td (Cleanly exits to Homebrew Channel / Dolphin.) Tj ET
+0.96 0.97 0.99 rg 40 520 532 16 re f
+BT /F3 8 Tf 0.08 0.28 0.54 rg 48 525 Td (reboot_to_wii_menu\(\) / power_off\(\)) Tj ET
+BT /F1 8.5 Tf 0.20 0.23 0.28 rg 305 525 Td (Returns to Wii System Menu or powers off console.) Tj ET
+0.86 0.89 0.94 RG 0.5 w 40 519 m 572 519 l S
+0.18 0.62 0.96 rg 40 490 4 15 re f
+BT /F2 13 Tf 0.08 0.14 0.24 rg 52 493 Td (7. Wii Performance & Asset Tips) Tj ET
+0.90 0.92 0.95 RG 0.6 w 40 485 m 572 485 l S
+0.18 0.62 0.96 rg 46 472 3.5 3.5 re f
+BT /F2 9.5 Tf 0.10 0.14 0.22 rg 56 470 Td (Textures:) Tj ET
+BT /F1 9.5 Tf 0.22 0.25 0.30 rg 108 470 Td (WiiDot auto-extracts <=256px mipmaps from 1K-4K .glb textures to save MEM1.) Tj ET
+0.18 0.62 0.96 rg 46 457 3.5 3.5 re f
+BT /F2 9.5 Tf 0.10 0.14 0.22 rg 56 455 Td (3D Meshes:) Tj ET
+BT /F1 9.5 Tf 0.22 0.25 0.30 rg 114 455 Td (Keep per-surface triangle counts under 4,000 triangles for locked 60 FPS.) Tj ET
+0.18 0.62 0.96 rg 46 442 3.5 3.5 re f
+BT /F2 9.5 Tf 0.10 0.14 0.22 rg 56 440 Td (2D Shaders:) Tj ET
+BT /F1 9.5 Tf 0.22 0.25 0.30 rg 119 440 Td (Use Sprite2D, Polygon2D, and CPUParticles2D instead of GLSL screen shaders.) Tj ET
+0.18 0.62 0.96 rg 46 427 3.5 3.5 re f
+BT /F2 9.5 Tf 0.10 0.14 0.22 rg 56 425 Td (Fast Testing:) Tj ET
+BT /F1 9.5 Tf 0.22 0.25 0.30 rg 129 425 Td (Bind BUTTON_HOME to wm.return_to_loader\(\) for instant exit in Dolphin.) Tj ET
+0.95 0.96 0.98 rg 40 303 532 117 re f
+0.18 0.62 0.96 rg 40 303 3 117 re f
+0.86 0.89 0.94 RG 0.5 w 40 303 532 117 re S
+BT /F2 8 Tf 0.35 0.45 0.58 rg 52 408 Td (GDSCRIPT EXAMPLE: DEBUG HUD & QUICK EXIT) Tj ET
+BT /F3 8.5 Tf 0.08 0.12 0.18 rg 52 394 Td (func _process\(_delta: float\) -> void:) Tj ET
+BT /F3 8.5 Tf 0.08 0.12 0.18 rg 52 381 Td (    if Engine.has_singleton\("WiiMote"\):) Tj ET
+BT /F3 8.5 Tf 0.08 0.12 0.18 rg 52 368 Td (        var wm = Engine.get_singleton\("WiiMote"\)) Tj ET
+BT /F3 8.5 Tf 0.08 0.12 0.18 rg 52 355 Td (        if wm.is_button_just_pressed\(0, WiiMote.BUTTON_MINUS\):) Tj ET
+BT /F3 8.5 Tf 0.08 0.12 0.18 rg 52 342 Td (            wm.set_debug_overlay_visible\(not wm.is_debug_overlay_visible\(\)\)) Tj ET
+BT /F3 8.5 Tf 0.08 0.12 0.18 rg 52 329 Td (        if wm.is_button_just_pressed\(0, WiiMote.BUTTON_HOME\):) Tj ET
+BT /F3 8.5 Tf 0.08 0.12 0.18 rg 52 316 Td (            wm.return_to_loader\(\)) Tj ET
+endstream
+endobj
+12 0 obj
+<< /Type /Page /Parent 4 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 1 0 R /F2 2 0 R /F3 3 0 R >> >> /Contents 11 0 R >>
+endobj
+13 0 obj
+<< /Type /Catalog /Pages 4 0 R >>
+endobj
+xref
+0 14
+0000000000 65535 f 
+0000000009 00000 n 
+0000000079 00000 n 
+0000000154 00000 n 
+0000000222 00000 n 
+0000000299 00000 n 
+0000004133 00000 n 
+0000004279 00000 n 
+0000008282 00000 n 
+0000008428 00000 n 
+0000013449 00000 n 
+0000013596 00000 n 
+0000018425 00000 n 
+0000018573 00000 n 
+trailer
+<< /Size 14 /Root 13 0 R >>
+startxref
+18623
+%%EOF
