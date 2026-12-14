@@ -38,7 +38,7 @@ Grab the latest **WiiDot Editor + Export Templates** `.zip` from the **Releases*
 ## Current Status & Limitations
 
 > [!WARNING]
-> **WiiDot is an early Alpha release.** Source code is coming soon—currently cleaning up the codebase before making the repository public. Pre-built binaries are available in **Releases** for now.
+> **WiiDot is an early Alpha release.** Source code is coming soon currently cleaning up the codebase before making the repository public. Pre-built binaries are available in **Releases** for now.
 
 ### Known Limits
 - **Memory Limits:** The compiled engine runtime runs in the Wii's **24 MB (`MEM1`)** pool, while embedded `game.pck` data is loaded into **64 MB (`MEM2`)**. For projects larger than **24 MB**, uncheck **Packaging → Embed Pck In Dol** (`packaging/embed_pck_in_dol`) to offload `game.pck` to the Wii SD card.
