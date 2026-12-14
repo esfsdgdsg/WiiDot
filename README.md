@@ -1,36 +1,36 @@
 # WiiDot
 
-**A closed-source fork of Godot 4.9-dev with native Nintendo Wii support.** Build 2D and 3D games in a modern visual editor and export straight to real Wii hardware.
+**A custom fork of Godot 4.9-dev with native Nintendo Wii support.** Build 2D and 3D games in a modern visual editor and export straight to real Wii hardware or Dolphin Emulator.
 
 ---
 
 ## Overview
 
-WiiDot compiles the **Godot 4.9-dev** runtime and GDScript VM natively for the Nintendo Wii's PowerPC CPU using `devkitPPC` and `libogc`, paired with a custom **GX rendering backend** and built-in editor export tools.
+WiiDot compiles the **Godot 4.9-dev** runtime and GDScript VM natively for the Nintendo Wii's PowerPC 750 CPU using `devkitPPC` and `libogc`, paired with a custom **Modern TEV (Wii GX)** rendering backend and built-in editor export tools. End users do **not** need `devkitPPC` installed to export games.
 
 ---
 
 ## Key Features
 
-- **Native PowerPC Execution:** Runs real GDScript and Godot scenes directly on Wii hardware or Dolphin—no C++ or legacy SDKs required.
-- **Movement & 2D UI:** Tested with basic player/object movement, 2D UI overlays, and simple lit geometry.
-- **Wiimote + WASD/Mouse Mapping:** Maps Nunchuk sticks and D-Pads to `WASD` and the Wiimote IR pointer to mouse input, alongside a dedicated `WiiMote` API.
-- **Built-In Wii Export Preset:** Export `boot.dol` and Homebrew Channel `meta.xml` directly from **Project → Export → Nintendo Wii**, with options for compression and SD card `game.pck` offloading when crossing the 24 MB `MEM1` limit.
+- **Native PowerPC Execution:** Runs real GDScript, multiple scenes, and 2D/3D Godot Physics directly on Wii hardware or Dolphin—no C++ or legacy SDKs required.
+- **Modern TEV (Wii GX) Renderer:** Supports lit 3D meshes, imported `.glb` models with auto-mipmapped textures, 2D sprites, triangulated `Polygon2D`, `CPUParticles2D/3D`, and real FreeType `.ttf`/`.otf` fonts.
+- **WiiMote & GameCube API:** Dedicated `WiiMote` singleton (`Engine.get_singleton("WiiMote")`) for IR pointer, custom pointer textures, smoothing, motion, Nunchuk, Classic Controller, Rumble, GameCube controllers (Ports 0–3), and live FPS/MEM1/MEM2 Debug HUD—plus built-in IR + `A` button support for Godot UI (`Button`, `CheckBox`, `Slider`).
+- **Built-In Wii Export Preset:** Export standalone `boot.dol` and Homebrew Channel `meta.xml` directly from **Project → Export → Nintendo Wii**, with automatic 24 MB memory warnings and SD card `game.pck` offloading.
 
 ---
 
 ## Quick Start
 
 ### 1. Download
-Grab the latest **WiiDot Editor + Export Templates** `.zip` from the **Releases** tab.
+Grab the latest **WiiDot Editor + Export Templates** `.zip` from the **Releases** tab and extract it.
 
 ### 2. Export Your Project
-1. Open your project in **WiiDot**.
-2. Navigate to **Project → Export → Nintendo Wii (Runnable)**.
-3. Export `boot.dol` (and `game.pck` if SD card offloading is enabled).
+1. Launch `WiiDot.exe` and open or create your project (select **Modern TEV** as the renderer).
+2. Navigate to **Project → Export → Add... → Nintendo Wii (Runnable)**.
+3. Click **Export Project...** and save as `boot.dol` (and `game.pck` if SD card offloading is enabled).
 
 ### 3. Run on Wii or Dolphin
-- **Real Wii:** Copy `boot.dol`, `meta.xml`, and `game.pck` (if enabled) into `sd:/apps/wiidot/` and launch via the **Homebrew Channel**.
+- **Real Wii:** Copy `boot.dol`, `meta.xml`, and `game.pck` (if offloading is enabled) into `sd:/apps/wiidot/` and launch via the **Homebrew Channel**.
 - **Dolphin Emulator:** Open `boot.dol` directly in Dolphin.
 
 ---
@@ -38,15 +38,15 @@ Grab the latest **WiiDot Editor + Export Templates** `.zip` from the **Releases*
 ## Current Status & Limitations
 
 > [!WARNING]
-> **WiiDot is an early Alpha release.** So far, testing has only covered basic engine booting, movement, and 2D UI.
-Source code coming soon — currently cleaning up the codebase before making the repo public. Binaries are available in Releases for now.
+> **WiiDot is an early Alpha release.** Source code is coming soon—currently cleaning up the codebase before making the repository public. Pre-built binaries are available in **Releases** for now.
+
 ### Known Limits
-- **Memory Limits:** Standalone `.dol` files must stay under **24 MB (`MEM1`)**. Enable **SD Card `game.pck` Offloading** in the export settings for larger projects to utilize the **64 MB (`MEM2`)** pool.
-- **Mostly Untested:** Most Godot subsystems—including complex 3D scenes, skeletal animations, custom shaders, audio edge cases, and heavy physics—have not been tested yet and may be incomplete or unsupported.
+- **Memory Limits:** The compiled engine runtime runs in the Wii's **24 MB (`MEM1`)** pool, while embedded `game.pck` data is loaded into **64 MB (`MEM2`)**. For projects larger than **24 MB**, uncheck **Packaging → Embed Pck In Dol** (`packaging/embed_pck_in_dol`) to offload `game.pck` to the Wii SD card.
+- **Early Alpha:** Advanced Godot subsystems—such as custom desktop GLSL screen shaders, skeletal animations, complex audio edge cases, and heavy 3D scenes—are still untested or limited on Wii hardware.
 
 ---
 
 ## License
 
-- **WiiDot:** Copyright © 2026 WiiDev87. All rights reserved. Distributed as closed-source binaries. You retain full ownership of any games you create with WiiDot.
+- **WiiDot:** Copyright © 2026 WiiDev87. All rights reserved. You retain full ownership of any games you create with WiiDot.
 - **Godot Engine:** Based on Godot Engine (`4.9-dev`), licensed under the MIT License (Copyright © 2014-present Godot Engine contributors, Copyright © 2007-2014 Juan Linietsky, Ariel Manzur).
