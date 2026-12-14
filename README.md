@@ -39,7 +39,7 @@ Grab the latest **WiiDot Editor + Export Templates** `.zip` from the **Releases*
 
 > [!WARNING]
 > **WiiDot is an early Alpha release.** So far, testing has only covered basic engine booting, movement, and 2D UI.
-
+Source code coming soon — currently cleaning up the codebase before making the repo public. Binaries are available in Releases for now.
 ### Known Limits
 - **Memory Limits:** Standalone `.dol` files must stay under **24 MB (`MEM1`)**. Enable **SD Card `game.pck` Offloading** in the export settings for larger projects to utilize the **64 MB (`MEM2`)** pool.
 - **Mostly Untested:** Most Godot subsystems—including complex 3D scenes, skeletal animations, custom shaders, audio edge cases, and heavy physics—have not been tested yet and may be incomplete or unsupported.
