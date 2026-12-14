@@ -1,76 +1,52 @@
-# Godot Engine
+# WiiDot
 
-<p align="center">
-  <a href="https://godotengine.org">
-    <img src="misc/logo/logo_outlined.svg" width="400" alt="Godot Engine logo">
-  </a>
-</p>
+**A custom fork of Godot 4.9-dev with native Nintendo Wii support.** Build 2D and 3D games in a modern visual editor and export straight to real Wii hardware or Dolphin Emulator.
 
-## 2D and 3D cross-platform game engine
+---
 
-**[Godot Engine](https://godotengine.org) is a feature-packed, cross-platform
-game engine to create 2D and 3D games from a unified interface.** It provides a
-comprehensive set of [common tools](https://godotengine.org/features), so that
-users can focus on making games without having to reinvent the wheel. Games can
-be exported with one click to a number of platforms, including the major desktop
-platforms (Linux, macOS, Windows), mobile platforms (Android, iOS), as well as
-Web-based platforms and [consoles](https://godotengine.org/consoles).
+## Overview
 
-## Free, open source and community-driven
+WiiDot compiles the **Godot 4.9-dev** runtime and GDScript VM natively for the Nintendo Wii's PowerPC 750 CPU using `devkitPPC` and `libogc`, paired with a custom **Modern TEV (Wii GX)** rendering backend and built-in editor export tools. End users do **not** need `devkitPPC` installed to export games.
 
-Godot is completely free and open source under the very permissive [MIT license](https://godotengine.org/license).
-No strings attached, no royalties, nothing. The users' games are theirs, down
-to the last line of engine code. Godot's development is fully independent and
-community-driven, empowering users to help shape their engine to match their
-expectations. It is supported by the [Godot Foundation](https://godot.foundation/)
-not-for-profit.
+---
 
-Before being open sourced in [February 2014](https://github.com/godotengine/godot/commit/0b806ee0fc9097fa7bda7ac0109191c9c5e0a1ac),
-Godot had been developed by [Juan Linietsky](https://github.com/reduz) and
-[Ariel Manzur](https://github.com/punto-) for several years as an in-house
-engine, used to publish several work-for-hire titles.
+## Key Features
 
-![Screenshot of a 3D scene in the Godot Engine editor](https://raw.githubusercontent.com/godotengine/godot-design/master/screenshots/editor_tps_demo_1920x1080.jpg)
+- **Native PowerPC Execution:** Runs real GDScript, multiple scenes, and 2D/3D Godot Physics directly on Wii hardware or Dolphin—no C++ or legacy SDKs required.
+- **Modern TEV (Wii GX) Renderer:** Supports lit 3D meshes, imported `.glb` models with auto-mipmapped textures, 2D sprites, triangulated `Polygon2D`, `CPUParticles2D/3D`, and real FreeType `.ttf`/`.otf` fonts.
+- **WiiMote & GameCube API:** Dedicated `WiiMote` singleton (`Engine.get_singleton("WiiMote")`) for IR pointer, custom pointer textures, smoothing, motion, Nunchuk, Classic Controller, Rumble, GameCube controllers (Ports 0–3), and live FPS/MEM1/MEM2 Debug HUD—plus built-in IR + `A` button support for Godot UI (`Button`, `CheckBox`, `Slider`).
+- **Built-In Wii Export Preset:** Export standalone `boot.dol` and Homebrew Channel `meta.xml` directly from **Project → Export → Nintendo Wii**, with automatic 24 MB memory warnings and SD card `game.pck` offloading.
 
-## Getting the engine
+---
 
-### Binary downloads
+## Quick Start
 
-Official binaries for the Godot editor and the export templates can be found
-[on the Godot website](https://godotengine.org/download).
+### 1. Download
+Grab the latest **WiiDot Editor + Export Templates** `.zip` from the **Releases** tab and extract it.
 
-### Compiling from source
+### 2. Export Your Project
+1. Launch `WiiDot.exe` and open or create your project (select **Modern TEV** as the renderer).
+2. Navigate to **Project → Export → Add... → Nintendo Wii (Runnable)**.
+3. Click **Export Project...** and save as `boot.dol` (and `game.pck` if SD card offloading is enabled).
 
-[See the official docs](https://docs.godotengine.org/en/latest/engine_details/development/compiling)
-for compilation instructions for every supported platform.
+### 3. Run on Wii or Dolphin
+- **Real Wii:** Copy `boot.dol`, `meta.xml`, and `game.pck` (if offloading is enabled) into `sd:/apps/wiidot/` and launch via the **Homebrew Channel**.
+- **Dolphin Emulator:** Open `boot.dol` directly in Dolphin.
 
-## Community and contributing
+---
 
-Godot is not only an engine but an ever-growing community of users and engine
-developers. The main community channels are listed [on the homepage](https://godotengine.org/community).
+## Current Status & Limitations
 
-The best way to get in touch with the core engine developers is to join the
-[Godot Contributors Chat](https://chat.godotengine.org).
+> [!WARNING]
+> **WiiDot is an early Alpha release.** Source code is coming soon. Currently cleaning up the codebase before making the repository public. Pre-built binaries are available in **Releases** for now.
 
-To get started contributing to the project, see the [contributing guide](CONTRIBUTING.md).
-This document also includes guidelines for reporting bugs.
+### Known Limits
+- **Memory Limits:** The compiled engine runtime runs in the Wii's **24 MB (`MEM1`)** pool, while embedded `game.pck` data is loaded into **64 MB (`MEM2`)**. For projects larger than **24 MB**, uncheck **Packaging → Embed Pck In Dol** (`packaging/embed_pck_in_dol`) to offload `game.pck` to the Wii SD card.
+- **Early Alpha:** Advanced Godot subsystems—such as custom desktop GLSL screen shaders, skeletal animations, complex audio edge cases, and heavy 3D scenes—are still untested or limited on Wii hardware.
 
-## Documentation and demos
+---
 
-The official documentation is hosted on [Read the Docs](https://docs.godotengine.org).
-It is maintained by the Godot community in its own [GitHub repository](https://github.com/godotengine/godot-docs).
+## License
 
-The [class reference](https://docs.godotengine.org/en/latest/classes/)
-is also accessible from the Godot editor.
-
-We also maintain official demos in their own [GitHub repository](https://github.com/godotengine/godot-demo-projects)
-as well as the [Asset Store](https://store.godotengine.org/).
-
-There are also a number of other
-[learning resources](https://docs.godotengine.org/en/latest/community/tutorials.html)
-provided by the community, such as text and video tutorials, demos, etc.
-Consult the [community channels](https://godotengine.org/community)
-for more information.
-
-[![Code Triagers Badge](https://www.codetriage.com/godotengine/godot/badges/users.svg)](https://www.codetriage.com/godotengine/godot)
-[![Translate on Weblate](https://hosted.weblate.org/widgets/godot-engine/-/godot/svg-badge.svg)](https://hosted.weblate.org/engage/godot-engine/?utm_source=widget)
+- **WiiDot:** Copyright © 2026 WiiDev87. All rights reserved. You retain full ownership of any games you create with WiiDot.
+- **Godot Engine:** Based on Godot Engine (`4.9-dev`), licensed under the MIT License (Copyright © 2014-present Godot Engine contributors, Copyright © 2007-2014 Juan Linietsky, Ariel Manzur).
