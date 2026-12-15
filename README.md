@@ -42,7 +42,7 @@ Grab the latest **WiiDot Editor + Export Templates** `.zip` from the **Releases*
 
 ### Known Limits
 - **Memory Limits:** The compiled engine runtime runs in the Wii's **24 MB (`MEM1`)** pool, while embedded `game.pck` data is loaded into **64 MB (`MEM2`)**. For projects larger than **24 MB**, uncheck **Packaging → Embed Pck In Dol** (`packaging/embed_pck_in_dol`) to offload `game.pck` to the Wii SD card.
-- **Early Alpha:** Advanced Godot subsystems—such as custom desktop GLSL screen shaders, skeletal animations, complex audio edge cases, and heavy 3D scenes—are still untested or limited on Wii hardware.
+- **Early Alpha:** Advanced Godot subsystems such as custom desktop GLSL screen shaders, skeletal animations, complex audio edge cases, and heavy 3D scenes—are still untested or limited on Wii hardware.
 
 ---
 
