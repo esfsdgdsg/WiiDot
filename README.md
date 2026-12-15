@@ -1,10 +1,10 @@
+<div align="center">
+  <img width="80" height="80" alt="WiiDot Logo" src="https://github.com/user-attachments/assets/609f321e-7c35-4519-b683-455cead0a708" />
+  <h1>WiiDot</h1>
+  <p><strong>A custom fork of Godot 4.9-dev with native Nintendo Wii support.</strong><br>Build 2D and 3D games in a modern visual editor and export straight to real Wii hardware or Dolphin Emulator.</p>
+  <img width="800" height="450" alt="cool" src="https://github.com/user-attachments/assets/0f4fdd42-c8e1-446d-ad28-088d9fa7af40" />
+</div>
 
-# WiiDot<img width="64" height="64" alt="godot jpg (1)" src="https://github.com/user-attachments/assets/609f321e-7c35-4519-b683-455cead0a708" />
-
-
-
-**A custom fork of Godot 4.9-dev with native Nintendo Wii support.** Build 2D and 3D games in a modern visual editor and export straight to real Wii hardware or Dolphin Emulator.
-<img width="800" height="450" alt="cool" src="https://github.com/user-attachments/assets/0f4fdd42-c8e1-446d-ad28-088d9fa7af40" />
 ---
 
 ## Overview
