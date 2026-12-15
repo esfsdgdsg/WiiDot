@@ -20,7 +20,7 @@ WiiDot compiles **Godot’s 4.9-dev** runtime together with its GDScript virtual
 
 ## Features
 
-- Runs genuine GDScript code, and multiple Godot scenes (alongside 2D and 3D Godot Physics) directly on Nintendo Wii devices and Dolphin Emulator — no C++ or old-style SDKs needed.
+- Runs genuine GDScript code, and multiple Godot scenes (alongside 2D and 3D Godot Physics) directly on Nintendo Wii devices and Dolphin Emulator  no C++ or old-style SDKs needed.
 - Supports advanced 3D models (loaded as `.glb` files) with auto-generated mip-maps, 2D sprites, `Polygon2D` shapes, `CPUParticles2D` and `CPUParticles3D`, along with FreeType TrueType/OpenType (`.ttf` / `.otf`) fonts — all rendered using a bespoke **Modern TEV (Wii GX)** graphics system.
 - Specialised `WiiMote` class (accessible via `Engine.get_singleton("WiiMote")`) providing access to IR pointing, customisable pointing images, motion detection, Nunchuk and Classic Controller functionality, rumble effects, and GameCube controllers (ports 0–3). Also provides real-time Display (FPS) and `MEM1`/`MEM2` debug overlay information, plus built-in support for using Godot’s `Button`, `CheckBox`, and `Slider` controls using both the WiiMote’s IR and `A` buttons.
 - Export directly to a self-contained `boot.dol` file (and optionally to a `game.pck` file for transfer to a Wii SD card) using the built-in Nintendo Wii export option (**Project → Export → Nintendo Wii**).
