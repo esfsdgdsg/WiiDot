@@ -251,9 +251,14 @@ static Vector<uint8_t> build_wscene_from_project(const Ref<EditorExportPreset> &
 }
 
 static bool compile_embedded_dol(const Vector<uint8_t> &p_wscene, bool p_debug, const String &p_dol_path) {
-	const String gxx = "D:/devkitPro/devkitPPC/bin/powerpc-eabi-g++.exe";
-	const String elf2dol = "D:/devkitPro/tools/bin/elf2dol.exe";
-	const String runtime_cpp = "D:/Misc/godot-master/platform/wii/runtime/godot_wii_runtime.cpp";
+	String dkp = OS::get_singleton()->get_environment("DEVKITPRO");
+	if (dkp.is_empty()) {
+		return false;
+	}
+	const String exe_dir = OS::get_singleton()->get_executable_path().get_base_dir();
+	const String gxx = dkp.path_join("devkitPPC/bin/powerpc-eabi-g++.exe");
+	const String elf2dol = dkp.path_join("tools/bin/elf2dol.exe");
+	const String runtime_cpp = exe_dir.get_base_dir().path_join("platform/wii/runtime/godot_wii_runtime.cpp");
 	if (!FileAccess::exists(gxx) || !FileAccess::exists(elf2dol) || !FileAccess::exists(runtime_cpp)) {
 		return false;
 	}
@@ -414,7 +419,6 @@ static String _find_bundled_wii_template(bool p_debug) {
 		exe_dir.path_join(filename),
 		exe_dir.path_join("wii_templates").path_join(filename),
 		exe_dir.get_base_dir().path_join("platform/wii/bin").path_join(filename),
-		String("D:/Misc/godot-master/platform/wii/bin/").path_join(filename),
 	};
 	for (const String &c : candidates) {
 		if (FileAccess::exists(c)) {
