@@ -1663,11 +1663,20 @@ void ArrayMesh::_set_surfaces(const Array &p_surfaces) {
 					memcpy(vw + bi, &v, 2);
 				}
 			} else {
-				for (int bi = 0; bi + 3 < vsize; bi += 4) {
+				// Positions are float32 (3*4 bytes/vert or 2*4 for 2D); packed normals/tangents after positions are uint16 pairs
+				int pos_stride = (surface.format & ARRAY_FLAG_USE_2D_VERTICES) ? 8 : 12;
+				int pos_bytes = MIN(vsize, surface.vertex_count * pos_stride);
+				for (int bi = 0; bi + 3 < pos_bytes; bi += 4) {
 					uint32_t v;
 					memcpy(&v, vw + bi, 4);
 					v = BSWAP32(v);
 					memcpy(vw + bi, &v, 4);
+				}
+				for (int bi = pos_bytes; bi + 1 < vsize; bi += 2) {
+					uint16_t v;
+					memcpy(&v, vw + bi, 2);
+					v = BSWAP16(v);
+					memcpy(vw + bi, &v, 2);
 				}
 			}
 		}

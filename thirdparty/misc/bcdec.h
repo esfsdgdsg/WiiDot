@@ -194,12 +194,16 @@ static void bcdec__color_block(const void* compressedBlock, void* decompressedBl
 
     colorIndices = bcdec__getu32le((const unsigned char*)compressedBlock + 4);
 
-    /* Fill out the decompressed color block */
+    /* Fill out the decompressed color block (byte-order safe for big-endian Wii) */
     dstColors = (unsigned char*)decompressedBlock;
     for (i = 0; i < 4; ++i) {
         for (j = 0; j < 4; ++j) {
             idx = colorIndices & 0x03;
-            ((unsigned int*)dstColors)[j] = refColors[idx];
+            unsigned int col = refColors[idx];
+            dstColors[j * 4 + 0] = (unsigned char)(col & 0xFF);
+            dstColors[j * 4 + 1] = (unsigned char)((col >> 8) & 0xFF);
+            dstColors[j * 4 + 2] = (unsigned char)((col >> 16) & 0xFF);
+            dstColors[j * 4 + 3] = (unsigned char)((col >> 24) & 0xFF);
             colorIndices >>= 2;
         }
 

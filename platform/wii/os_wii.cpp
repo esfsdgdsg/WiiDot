@@ -48,6 +48,15 @@
 #include <ogc/lwp_watchdog.h>
 #include <unistd.h>
 #include <wiiuse/wpad.h>
+
+extern "C" {
+uint64_t __atomic_load_8(const volatile void *ptr, int) {
+	return *(const volatile uint64_t *)ptr;
+}
+void __atomic_store_8(volatile void *ptr, uint64_t val, int) {
+	*(volatile uint64_t *)ptr = val;
+}
+}
 #endif
 
 static OS_Wii *g_os_wii_instance = nullptr;
@@ -187,8 +196,7 @@ void OS_Wii::initialize_joypads() {
 #ifdef WII_ENABLED
 	SYS_Report("[GODOT-WII] initialize_joypads() start\n");
 	WPAD_Init();
-	WPAD_SetDataFormat(WPAD_CHAN_ALL, WPAD_FMT_BTNS_ACC_IR);
-	WPAD_SetVRes(WPAD_CHAN_ALL, 640, 480);
+	// don't call WPAD_SetDataFormat before connect; libogc 3.2.1 breaks Nunchuk handshake if IR format is forced early
 	PAD_Init();
 	SYS_Report("[GODOT-WII] initialize_joypads() OK\n");
 #endif

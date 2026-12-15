@@ -32,6 +32,7 @@
 
 #include "platform_config.h"
 
+#include <cmath>
 #include <cstring>
 #include <malloc.h>
 
@@ -43,7 +44,7 @@ void GXRendererWii::_apply_quality_preset() {
 	switch (config.preset) {
 		case QUALITY_PERFORMANCE:
 			config.max_texture_size = 64;
-			config.enable_dither = true;
+			config.enable_dither = false;
 			config.nearest_filtering = true;
 			break;
 		case QUALITY_BALANCED:
@@ -57,6 +58,61 @@ void GXRendererWii::_apply_quality_preset() {
 			config.nearest_filtering = false;
 			break;
 	}
+}
+
+Color GXRendererWii::_apply_tonemap_srgb(const Color &p_hdr) const {
+	// Match Godot's tonemap_inc.glsl curves + exposure
+	float e = MAX(0.01f, tonemap.exposure);
+	float r = MAX(0.0f, p_hdr.r * e);
+	float g = MAX(0.0f, p_hdr.g * e);
+	float b = MAX(0.0f, p_hdr.b * e);
+
+	auto map_ch = [&](float x) -> float {
+		switch (tonemap.mode) {
+			case 1: { // REINHARDT
+				float w2 = MAX(0.1f, tonemap.white * tonemap.white);
+				return (x * (1.0f + x / w2)) / (1.0f + x);
+			}
+			case 2: { // FILMIC
+				auto f = [](float v) {
+					v *= 2.0f;
+					return ((v * (0.22f * v + 0.03f) + 0.002f) / (v * (0.22f * v + 0.30f) + 0.06f)) - (0.01f / 0.30f);
+				};
+				float ws = MAX(0.001f, f(MAX(1.0f, tonemap.white)));
+				return CLAMP(f(x) / ws, 0.0f, 1.0f);
+			}
+			case 3: { // ACES
+				float v = x * 1.6f;
+				return CLAMP((v * (2.51f * v + 0.03f)) / (v * (2.43f * v + 0.59f) + 0.14f), 0.0f, 1.0f);
+			}
+			case 4: { // AGX
+				float v = x * 1.15f;
+				return CLAMP(v / (v + 0.35f) * 1.25f, 0.0f, 1.0f);
+			}
+			default: // LINEAR
+				return CLAMP(x, 0.0f, 1.0f);
+		}
+	};
+
+	Color out(map_ch(r), map_ch(g), map_ch(b), p_hdr.a);
+	return _adjust_color(out);
+}
+
+Color GXRendererWii::_adjust_color(const Color &p_c) const {
+	if (!tonemap.adj_enabled) {
+		return p_c;
+	}
+	float r = p_c.r * tonemap.brightness;
+	float g = p_c.g * tonemap.brightness;
+	float b = p_c.b * tonemap.brightness;
+	r = (r - 0.5f) * tonemap.contrast + 0.5f;
+	g = (g - 0.5f) * tonemap.contrast + 0.5f;
+	b = (b - 0.5f) * tonemap.contrast + 0.5f;
+	float lum = r * 0.2126f + g * 0.7152f + b * 0.0722f;
+	r = lum + (r - lum) * tonemap.saturation;
+	g = lum + (g - lum) * tonemap.saturation;
+	b = lum + (b - lum) * tonemap.saturation;
+	return Color(CLAMP(r, 0.0f, 1.0f), CLAMP(g, 0.0f, 1.0f), CLAMP(b, 0.0f, 1.0f), p_c.a);
 }
 
 bool GXRendererWii::initialize(const Config &p_config) {
@@ -106,16 +162,16 @@ bool GXRendererWii::initialize(const Config &p_config) {
 	GX_SetScissor(0, 0, rmode->fbWidth, rmode->efbHeight);
 	GX_SetDispCopySrc(0, 0, rmode->fbWidth, rmode->efbHeight);
 	GX_SetDispCopyDst(rmode->fbWidth, xfb_height);
-	GX_SetCopyFilter(rmode->aa, rmode->sample_pattern, GX_TRUE, rmode->vfilter);
+	// skip vertical deflicker blur on 480p
+	GX_SetCopyFilter(rmode->aa, rmode->sample_pattern, GX_FALSE, rmode->vfilter);
 	GX_SetFieldMode(rmode->field_rendering, ((rmode->viHeight == 2 * rmode->xfbHeight) ? GX_ENABLE : GX_DISABLE));
 
-	if (config.preset == QUALITY_RETRO) {
-		GX_SetPixelFmt(GX_PF_RGB8_Z24, GX_ZC_LINEAR);
-	} else {
-		GX_SetPixelFmt(GX_PF_RGB565_Z16, GX_ZC_LINEAR);
-	}
-	GX_SetDither(config.enable_dither ? GX_TRUE : GX_FALSE);
+	// 24-bit color + Z in EFB
+	GX_SetPixelFmt(GX_PF_RGB8_Z24, GX_ZC_LINEAR);
+	GX_SetDither(GX_FALSE);
 	GX_SetCullMode(GX_CULL_BACK);
+	GX_SetZCompLoc(GX_TRUE);
+	GX_SetAlphaCompare(GX_ALWAYS, 0, GX_AOP_AND, GX_ALWAYS, 0);
 	GX_CopyDisp(xfb[active_fb], GX_TRUE);
 	GX_SetDispCopyGamma(GX_GM_1_0);
 
@@ -153,16 +209,18 @@ void GXRendererWii::_setup_gx_fog() {
 #ifdef WII_ENABLED
 	if (!config.enable_fog) {
 		GXColor zero = { 0, 0, 0, 0 };
-		GX_SetFog(GX_FOG_NONE, 0.0f, 1.0f, 0.1f, 100.0f, zero);
+		GX_SetFog(GX_FOG_NONE, 0.0f, 1.0f, cam_near, cam_far, zero);
 		return;
 	}
+	Color fcol = _apply_tonemap_srgb(config.fog_color);
 	GXColor fc = {
-		(u8)(CLAMP(config.fog_color.r, 0.0f, 1.0f) * 255.0f),
-		(u8)(CLAMP(config.fog_color.g, 0.0f, 1.0f) * 255.0f),
-		(u8)(CLAMP(config.fog_color.b, 0.0f, 1.0f) * 255.0f),
+		(u8)(CLAMP(fcol.r, 0.0f, 1.0f) * 255.0f),
+		(u8)(CLAMP(fcol.g, 0.0f, 1.0f) * 255.0f),
+		(u8)(CLAMP(fcol.b, 0.0f, 1.0f) * 255.0f),
 		255
 	};
-	GX_SetFog(GX_FOG_PERSP_LIN, config.fog_start, config.fog_end, 0.1f, 200.0f, fc);
+	u8 ftype = config.fog_exponential ? GX_FOG_PERSP_EXP : GX_FOG_PERSP_LIN;
+	GX_SetFog(ftype, MAX(cam_near, config.fog_start), MAX(config.fog_start + 1.0f, config.fog_end), cam_near, cam_far, fc);
 #endif
 }
 
@@ -216,21 +274,11 @@ bool GXRendererWii::upload_texture(uint64_t p_key, const Ref<Image> &p_image) {
 	if (img->get_format() != Image::FORMAT_RGBA8) {
 		img->convert(Image::FORMAT_RGBA8);
 	}
-	if (was_compressed) {
-		// bcdec outputs little-endian ABGR, swap to RGBA for big-endian ppc
-		Vector<uint8_t> d = img->get_data();
-		uint8_t *pw = d.ptrw();
-		for (int i = 0; i + 3 < d.size(); i += 4) {
-			uint8_t a = pw[i + 0], b = pw[i + 1], g = pw[i + 2], r = pw[i + 3];
-			pw[i + 0] = r; pw[i + 1] = g; pw[i + 2] = b; pw[i + 3] = a;
-		}
-		img = Image::create_from_data(img->get_width(), img->get_height(), false, Image::FORMAT_RGBA8, d);
-	}
 	if (img->get_data().is_empty()) {
 		return false;
 	}
 
-	int max_dim = config.max_texture_size > 0 ? config.max_texture_size : 128;
+	int max_dim = config.max_texture_size > 0 ? config.max_texture_size : 256;
 	int w = img->get_width();
 	int h = img->get_height();
 	if (w > max_dim || h > max_dim) {
@@ -242,7 +290,6 @@ bool GXRendererWii::upload_texture(uint64_t p_key, const Ref<Image> &p_image) {
 			h = max_dim;
 		}
 	}
-	// Wii GX_TF_RGBA8 requires width & height to be multiples of 4.
 	w = MAX(4, (w + 3) & ~3);
 	h = MAX(4, (h + 3) & ~3);
 	if (w != img->get_width() || h != img->get_height()) {
@@ -255,34 +302,23 @@ bool GXRendererWii::upload_texture(uint64_t p_key, const Ref<Image> &p_image) {
 		return false;
 	}
 
-	static uint8_t s_tex_lut[256];
-	static bool s_lut_init = false;
-	if (!s_lut_init) {
-		s_lut_init = true;
-		for (int i = 0; i < 256; i++) {
-			float f = (float)i / 255.0f;
-			// slight gamma lift so dark textures don't look dead on Wii GX
-			s_tex_lut[i] = (u8)(CLAMP(Math::pow(f, 0.82f), 0.0f, 1.0f) * 255.0f);
-		}
-	}
-
+	// Exact sRGB bytes into Wii GX_TF_RGBA8 4x4 tiles (32B AR + 32B GB)
 	const uint8_t *src = img->get_data().ptr();
 	uint8_t *out = dst;
-	// Convert linear RGBA8 into Wii GX_TF_RGBA8 4x4 tiles (32 bytes AR + 32 bytes GB per 4x4 block).
 	for (int by = 0; by < h; by += 4) {
 		for (int bx = 0; bx < w; bx += 4) {
 			for (int y = 0; y < 4; y++) {
 				for (int x = 0; x < 4; x++) {
 					const uint8_t *px = src + (((by + y) * w + (bx + x)) * 4);
-					*out++ = px[3];            // A
-					*out++ = s_tex_lut[px[0]]; // R
+					*out++ = px[3]; // A
+					*out++ = px[0]; // R
 				}
 			}
 			for (int y = 0; y < 4; y++) {
 				for (int x = 0; x < 4; x++) {
 					const uint8_t *px = src + (((by + y) * w + (bx + x)) * 4);
-					*out++ = s_tex_lut[px[1]]; // G
-					*out++ = s_tex_lut[px[2]]; // B
+					*out++ = px[1]; // G
+					*out++ = px[2]; // B
 				}
 			}
 		}
@@ -295,8 +331,10 @@ bool GXRendererWii::upload_texture(uint64_t p_key, const Ref<Image> &p_image) {
 #ifdef WII_ENABLED
 	DCFlushRange(dst, buf_size);
 	GX_InitTexObj(&entry.tex_obj, dst, (u16)w, (u16)h, GX_TF_RGBA8, GX_REPEAT, GX_REPEAT, GX_FALSE);
-	u8 filt = config.nearest_filtering ? GX_NEAR : GX_LINEAR;
-	GX_InitTexObjFilterMode(&entry.tex_obj, filt, filt);
+	GX_InitTexObjFilterMode(&entry.tex_obj, config.nearest_filtering ? GX_NEAR : GX_LINEAR, config.nearest_filtering ? GX_NEAR : GX_LINEAR);
+	GX_InitTexObjMaxAniso(&entry.tex_obj, GX_ANISO_4);
+	GX_InitTexObj(&entry.tex_obj_near, dst, (u16)w, (u16)h, GX_TF_RGBA8, GX_REPEAT, GX_REPEAT, GX_FALSE);
+	GX_InitTexObjFilterMode(&entry.tex_obj_near, GX_NEAR, GX_NEAR);
 #endif
 	texture_cache[p_key] = entry;
 	return true;
@@ -312,10 +350,11 @@ void GXRendererWii::clear_textures() {
 	texture_cache.clear();
 }
 
-void GXRendererWii::_bind_texture(uint64_t p_key) {
+void GXRendererWii::_bind_texture(uint64_t p_key, bool p_nearest) {
 #ifdef WII_ENABLED
 	if (p_key != 0 && texture_cache.has(p_key)) {
-		GX_LoadTexObj(&texture_cache[p_key].tex_obj, GX_TEXMAP0);
+		TexEntry &te = texture_cache[p_key];
+		GX_LoadTexObj(p_nearest ? &te.tex_obj_near : &te.tex_obj, GX_TEXMAP0);
 		GX_SetTevOrder(GX_TEVSTAGE0, GX_TEXCOORD0, GX_TEXMAP0, GX_COLOR0A0);
 		GX_SetTevOp(GX_TEVSTAGE0, GX_MODULATE);
 	} else {
@@ -325,21 +364,53 @@ void GXRendererWii::_bind_texture(uint64_t p_key) {
 #endif
 }
 
+void GXRendererWii::_upload_spec_shininess(float p_shininess) {
+#ifdef WII_ENABLED
+	if (Math::abs(p_shininess - last_spec_shininess) < 1.5f) {
+		return;
+	}
+	last_spec_shininess = p_shininess;
+	int count = MIN((int)frame_lights.size(), 4);
+	const u8 spec_ids[4] = { GX_LIGHT4, GX_LIGHT5, GX_LIGHT6, GX_LIGHT7 };
+	for (int i = 0; i < count; i++) {
+		const LightInfo &li = frame_lights[i];
+		if (li.specular <= 0.01f) continue;
+		GXLightObj spec = {};
+		Color sc = _apply_tonemap_srgb(li.color * CLAMP(li.energy, 0.0f, 4.0f));
+		GX_InitLightColor(&spec, (GXColor){ (u8)(CLAMP(sc.r, 0.0f, 1.0f) * 255.0f), (u8)(CLAMP(sc.g, 0.0f, 1.0f) * 255.0f), (u8)(CLAMP(sc.b, 0.0f, 1.0f) * 255.0f), 255 });
+		guVector dir_in = { li.direction.x, li.direction.y, li.direction.z };
+		if (li.type == LIGHT_OMNI) {
+			Vector3 d = (camera_world_pos - li.position).normalized();
+			dir_in = { -d.x, -d.y, -d.z };
+		}
+		guVector dir_v;
+		guVecMultiplySR(view_matrix, &dir_in, &dir_v);
+		guVecNormalize(&dir_v);
+		GX_InitSpecularDir(&spec, dir_v.x, dir_v.y, dir_v.z);
+		GX_InitLightShininess(&spec, CLAMP(p_shininess, 4.0f, 128.0f));
+		GX_LoadLightObj(&spec, spec_ids[i]);
+	}
+#endif
+}
+
 void GXRendererWii::_upload_gx_lights() {
 #ifdef WII_ENABLED
 	active_light_mask = 0;
+	active_spec_mask = 0;
+	last_spec_shininess = -1.0f;
 	int count = MIN((int)frame_lights.size(), 4);
 	const u8 light_ids[4] = { GX_LIGHT0, GX_LIGHT1, GX_LIGHT2, GX_LIGHT3 };
+	const u8 spec_ids[4] = { GX_LIGHT4, GX_LIGHT5, GX_LIGHT6, GX_LIGHT7 };
 
 	if (count == 0) {
-		// Default overhead neutral Godot ambient + top-down light when scene has no lights.
+		// Godot default scene view light when no Light3D exists
 		GXLightObj light = {};
-		guVector lpos_in = { 0.0f, 1000.0f, 120.0f };
+		guVector lpos_in = { 250.0f, 800.0f, 450.0f };
 		guVector lpos;
 		guVecMultiplySR(view_matrix, &lpos_in, &lpos);
 		GX_InitLightPos(&light, lpos.x, lpos.y, lpos.z);
 		GX_InitLightDir(&light, 0.0f, 0.0f, -1.0f);
-		GX_InitLightColor(&light, (GXColor){ 115, 115, 115, 255 });
+		GX_InitLightColor(&light, (GXColor){ 130, 130, 135, 255 });
 		GX_InitLightAttn(&light, 1.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f);
 		GX_LoadLightObj(&light, GX_LIGHT0);
 		active_light_mask = GX_LIGHT0;
@@ -349,11 +420,12 @@ void GXRendererWii::_upload_gx_lights() {
 	for (int i = 0; i < count; i++) {
 		const LightInfo &li = frame_lights[i];
 		GXLightObj light = {};
-		float e = CLAMP(li.energy, 0.0f, 1.0f);
+		// Godot linear energy -> perceptual GX diffuse brightness (~0.42 at energy=1.0; +hemisphere fill + base ambient matches Godot desktop!)
+		Color lc_f = _apply_tonemap_srgb(li.color * CLAMP(li.energy, 0.0f, 8.0f) * 0.42f);
 		GXColor lc = {
-			(u8)(CLAMP(li.color.r * e * 0.45f, 0.0f, 1.0f) * 255.0f),
-			(u8)(CLAMP(li.color.g * e * 0.45f, 0.0f, 1.0f) * 255.0f),
-			(u8)(CLAMP(li.color.b * e * 0.45f, 0.0f, 1.0f) * 255.0f),
+			(u8)(CLAMP(lc_f.r, 0.0f, 1.0f) * 255.0f),
+			(u8)(CLAMP(lc_f.g, 0.0f, 1.0f) * 255.0f),
+			(u8)(CLAMP(lc_f.b, 0.0f, 1.0f) * 255.0f),
 			255
 		};
 		GX_InitLightColor(&light, lc);
@@ -374,7 +446,6 @@ void GXRendererWii::_upload_gx_lights() {
 			GX_InitLightAttnA(&light, 1.0f, 0.0f, 0.0f);
 			GX_InitLightDistAttn(&light, MAX(0.5f, li.range), 0.5f, GX_DA_MEDIUM);
 		} else {
-			// SpotLight3D
 			guVector lpos_in = { li.position.x, li.position.y, li.position.z };
 			guVector lpos;
 			guVecMultiply(view_matrix, &lpos_in, &lpos);
@@ -390,6 +461,24 @@ void GXRendererWii::_upload_gx_lights() {
 
 		GX_LoadLightObj(&light, light_ids[i]);
 		active_light_mask |= light_ids[i];
+		if (li.specular > 0.01f) {
+			active_spec_mask |= spec_ids[i];
+		}
+	}
+
+	// Hardware hemisphere sky fill on a free light slot so top/sides/bottom shading matches Godot's sky ambient
+	if (count < 4) {
+		GXLightObj hemi = {};
+		guVector hpos_in = { 0.0f, 10000.0f, 2500.0f };
+		guVector hpos;
+		guVecMultiplySR(view_matrix, &hpos_in, &hpos);
+		Color hc = _apply_tonemap_srgb(ambient_color * 0.44f);
+		GX_InitLightColor(&hemi, (GXColor){ (u8)(CLAMP(hc.r, 0.0f, 1.0f) * 255.0f), (u8)(CLAMP(hc.g, 0.0f, 1.0f) * 255.0f), (u8)(CLAMP(hc.b, 0.0f, 1.0f) * 255.0f), 255 });
+		GX_InitLightPos(&hemi, hpos.x, hpos.y, hpos.z);
+		GX_InitLightDir(&hemi, 0.0f, 0.0f, -1.0f);
+		GX_InitLightAttn(&hemi, 1.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f);
+		GX_LoadLightObj(&hemi, light_ids[count]);
+		active_light_mask |= light_ids[count];
 	}
 #endif
 }
@@ -421,10 +510,11 @@ void GXRendererWii::set_clear_color(const Color &p_color) {
 	clear_color = p_color;
 #ifdef WII_ENABLED
 	if (initialized) {
+		Color c = _apply_tonemap_srgb(clear_color);
 		GXColor bg = {
-			(u8)(CLAMP(clear_color.r, 0.0f, 1.0f) * 255.0f),
-			(u8)(CLAMP(clear_color.g, 0.0f, 1.0f) * 255.0f),
-			(u8)(CLAMP(clear_color.b, 0.0f, 1.0f) * 255.0f),
+			(u8)(CLAMP(c.r, 0.0f, 1.0f) * 255.0f),
+			(u8)(CLAMP(c.g, 0.0f, 1.0f) * 255.0f),
+			(u8)(CLAMP(c.b, 0.0f, 1.0f) * 255.0f),
 			0xff
 		};
 		GX_SetCopyClear(bg, GX_MAX_Z24);
@@ -432,8 +522,9 @@ void GXRendererWii::set_clear_color(const Color &p_color) {
 #endif
 }
 
-void GXRendererWii::set_fog(bool p_enabled, float p_start, float p_end, const Color &p_color) {
+void GXRendererWii::set_fog(bool p_enabled, float p_start, float p_end, const Color &p_color, bool p_exponential) {
 	config.enable_fog = p_enabled;
+	config.fog_exponential = p_exponential;
 	config.fog_start = p_start;
 	config.fog_end = p_end;
 	config.fog_color = p_color;
@@ -454,8 +545,10 @@ void GXRendererWii::end_frame() {
 #ifdef WII_ENABLED
 	GX_DrawDone();
 	active_fb ^= 1;
-	GX_SetZMode(GX_TRUE, GX_LEQUAL, GX_TRUE);
 	GX_SetColorUpdate(GX_TRUE);
+	GX_SetZCompLoc(GX_TRUE);
+	GX_SetAlphaCompare(GX_ALWAYS, 0, GX_AOP_AND, GX_ALWAYS, 0);
+	GX_SetZMode(GX_TRUE, GX_LEQUAL, GX_TRUE);
 	GX_CopyDisp(xfb[active_fb], GX_TRUE);
 	VIDEO_SetNextFramebuffer(xfb[active_fb]);
 	VIDEO_Flush();
@@ -463,17 +556,33 @@ void GXRendererWii::end_frame() {
 #endif
 }
 
-void GXRendererWii::begin_3d(const Transform3D &p_camera_transform, float p_fov_deg, float p_near, float p_far) {
+void GXRendererWii::begin_3d(const Transform3D &p_camera_transform, float p_fov_deg, float p_near, float p_far, bool p_ortho, float p_ortho_size, bool p_keep_width) {
 	if (!config.enable_3d) {
 		return;
 	}
 #ifdef WII_ENABLED
 	f32 aspect = config.widescreen_16_9 ? (16.0f / 9.0f) : (4.0f / 3.0f);
-	guPerspective(projection_3d, p_fov_deg, aspect, p_near, p_far);
-	GX_LoadProjectionMtx(projection_3d, GX_PERSPECTIVE);
+	cam_near = MAX(0.02f, p_near);
+	cam_far = MAX(cam_near + 1.0f, p_far);
+
+	if (p_ortho) {
+		float half_h = p_keep_width ? (p_ortho_size * 0.5f / aspect) : (p_ortho_size * 0.5f);
+		float half_w = half_h * aspect;
+		guOrtho(projection_3d, half_h, -half_h, -half_w, half_w, cam_near, cam_far);
+		GX_LoadProjectionMtx(projection_3d, GX_ORTHOGRAPHIC);
+	} else {
+		float fovy = p_fov_deg;
+		if (p_keep_width) {
+			float rad = Math::deg_to_rad(p_fov_deg * 0.5f);
+			fovy = Math::rad_to_deg(2.0f * Math::atan(Math::tan(rad) / aspect));
+		}
+		guPerspective(projection_3d, CLAMP(fovy, 5.0f, 170.0f), aspect, cam_near, cam_far);
+		GX_LoadProjectionMtx(projection_3d, GX_PERSPECTIVE);
+	}
 
 	Vector3 eye = p_camera_transform.origin;
 	camera_world_pos = eye;
+	camera_world_basis = p_camera_transform.basis;
 	Vector3 forward = -p_camera_transform.basis.get_column(2);
 	Vector3 up = p_camera_transform.basis.get_column(1);
 	guVector g_eye = { eye.x, eye.y, eye.z };
@@ -481,23 +590,192 @@ void GXRendererWii::begin_3d(const Transform3D &p_camera_transform, float p_fov_
 	guVector g_up = { up.x, up.y, up.z };
 	guLookAt(view_matrix, &g_eye, &g_up, &g_look);
 
+	guVector z_eye = { 0.0f, 0.0f, 0.0f };
+	guVector z_look = { forward.x, forward.y, forward.z };
+	guLookAt(view_rot_only, &z_eye, &g_up, &z_look);
+
 	GX_SetCurrentMtx(GX_PNMTX0);
+	GX_SetZCompLoc(GX_TRUE);
+	GX_SetAlphaCompare(GX_ALWAYS, 0, GX_AOP_AND, GX_ALWAYS, 0);
+	GX_SetColorUpdate(GX_TRUE);
 	GX_SetZMode(GX_TRUE, GX_LEQUAL, GX_TRUE);
 	GX_SetCullMode(GX_CULL_BACK);
 	GX_SetBlendMode(GX_BM_NONE, GX_BL_ONE, GX_BL_ZERO, GX_LO_CLEAR);
 
 	_upload_gx_lights();
+
+	GX_SetNumChans(2);
+	// Split ambient into ground base (66%) + overhead hemisphere fill (44% on free light slot) for Godot-like shading
+	float base_amb_mul = (frame_lights.size() > 0 && frame_lights.size() < 4) ? 0.66f : 1.0f;
+	Color amb_f = _apply_tonemap_srgb(ambient_color * base_amb_mul);
 	GXColor amb = {
-		(u8)(CLAMP(ambient_color.r, 0.0f, 1.0f) * 255.0f),
-		(u8)(CLAMP(ambient_color.g, 0.0f, 1.0f) * 255.0f),
-		(u8)(CLAMP(ambient_color.b, 0.0f, 1.0f) * 255.0f),
+		(u8)(CLAMP(amb_f.r, 0.0f, 1.0f) * 255.0f),
+		(u8)(CLAMP(amb_f.g, 0.0f, 1.0f) * 255.0f),
+		(u8)(CLAMP(amb_f.b, 0.0f, 1.0f) * 255.0f),
 		255
 	};
 	GX_SetChanAmbColor(GX_COLOR0A0, amb);
 	GX_SetChanMatColor(GX_COLOR0A0, (GXColor){ 255, 255, 255, 255 });
+	GX_SetChanAmbColor(GX_COLOR1A1, (GXColor){ 0, 0, 0, 0 });
+	GX_SetChanMatColor(GX_COLOR1A1, (GXColor){ 0, 0, 0, 0 });
 	GX_SetChanCtrl(GX_COLOR0A0, GX_ENABLE, GX_SRC_REG, GX_SRC_VTX, active_light_mask, GX_DF_CLAMP, GX_AF_NONE);
+	GX_SetChanCtrl(GX_COLOR1A1, GX_DISABLE, GX_SRC_REG, GX_SRC_REG, GX_LIGHTNULL, GX_DF_NONE, GX_AF_NONE);
 
 	_setup_gx_fog();
+#endif
+}
+
+void GXRendererWii::draw_skybox() {
+	if (!config.enable_3d || sky_state.mode == SKY_NONE) {
+		return;
+	}
+#ifdef WII_ENABLED
+	// Apply sky rotation around camera origin at a safe distance inside [near, far]
+	Mtx sky_rot, mv;
+	const Basis &b = sky_state.rotation;
+	sky_rot[0][0] = b.rows[0][0]; sky_rot[0][1] = b.rows[0][1]; sky_rot[0][2] = b.rows[0][2]; sky_rot[0][3] = 0.0f;
+	sky_rot[1][0] = b.rows[1][0]; sky_rot[1][1] = b.rows[1][1]; sky_rot[1][2] = b.rows[1][2]; sky_rot[1][3] = 0.0f;
+	sky_rot[2][0] = b.rows[2][0]; sky_rot[2][1] = b.rows[2][1]; sky_rot[2][2] = b.rows[2][2]; sky_rot[2][3] = 0.0f;
+	guMtxConcat(view_rot_only, sky_rot, mv);
+	GX_LoadPosMtxImm(mv, GX_PNMTX0);
+
+	GX_SetNumChans(1);
+	GX_SetNumTevStages(1);
+	GX_SetChanCtrl(GX_COLOR0A0, GX_DISABLE, GX_SRC_REG, GX_SRC_VTX, GX_LIGHTNULL, GX_DF_NONE, GX_AF_NONE);
+	GX_SetZCompLoc(GX_TRUE);
+	GX_SetAlphaCompare(GX_ALWAYS, 0, GX_AOP_AND, GX_ALWAYS, 0);
+	GX_SetColorUpdate(GX_TRUE);
+	// Z-test LEQUAL without Z-write: only fills pixels not covered by opaque geometry!
+	GX_SetZMode(GX_TRUE, GX_LEQUAL, GX_FALSE);
+	GX_SetCullMode(GX_CULL_NONE);
+	GX_SetBlendMode(GX_BM_NONE, GX_BL_ONE, GX_BL_ZERO, GX_LO_CLEAR);
+	GXColor zero = { 0, 0, 0, 0 };
+	GX_SetFog(GX_FOG_NONE, 0.0f, 1.0f, cam_near, cam_far, zero);
+
+	bool is_pano = (sky_state.mode == SKY_PANORAMA && sky_state.texture_key != 0 && texture_cache.has(sky_state.texture_key));
+	bool has_cover = (!is_pano && sky_state.texture_key != 0 && texture_cache.has(sky_state.texture_key));
+	_bind_texture((is_pano || has_cover) ? sky_state.texture_key : 0, false);
+
+	// Locate primary directional sun for Procedural/Physical sky disk & halo
+	bool has_sun = false;
+	Vector3 sun_dir(0.0f, 0.5f, -0.866f);
+	Color sun_col(1.0f, 0.98f, 0.92f, 1.0f);
+	for (int i = 0; i < frame_lights.size(); i++) {
+		if (frame_lights[i].type == LIGHT_DIRECTIONAL) {
+			has_sun = true;
+			sun_dir = -frame_lights[i].direction.normalized();
+			sun_col = frame_lights[i].color * CLAMP(frame_lights[i].energy, 0.2f, 3.0f);
+			break;
+		}
+	}
+
+	float inv_sky_curve = 0.6f / MAX(0.005f, sky_state.sky_curve);
+	float inv_ground_curve = 0.6f / MAX(0.005f, sky_state.ground_curve);
+	float sun_cos_max = Math::cos(Math::deg_to_rad(CLAMP(sky_state.sun_angle_max_deg, 1.0f, 90.0f)));
+	float sun_cos_disk = Math::cos(Math::deg_to_rad(1.8f));
+	float inv_sun_curve = 1.0f / MAX(0.01f, sky_state.sun_curve);
+	float radius = CLAMP(cam_far * 0.65f, 30.0f, 800.0f);
+
+	auto eval_sky_color = [&](const Vector3 &d) -> Color {
+		if (is_pano) {
+			return _apply_tonemap_srgb(Color(1, 1, 1, 1) * sky_state.energy_multiplier);
+		}
+		float vy = CLAMP(d.y, -1.0f, 1.0f);
+		Color c;
+		if (vy >= 0.0f) {
+			// Exact Godot ProceduralSkyMaterial formula from scene/resources/3d/sky_material.cpp
+			float t = CLAMP(Math::pow(1.0f - vy, inv_sky_curve), 0.0f, 1.0f);
+			c = sky_state.sky_top_color.lerp(sky_state.sky_horizon_color, t) * sky_state.sky_energy;
+			if (has_sun) {
+				float sa = sun_dir.dot(d);
+				if (sa > sun_cos_disk) {
+					c = sun_col;
+				} else if (sa > sun_cos_max) {
+					float c2 = (sun_cos_disk - sa) / MAX(0.0001f, sun_cos_disk - sun_cos_max);
+					float halo = CLAMP(Math::pow(1.0f - c2, inv_sun_curve), 0.0f, 1.0f);
+					c = c.lerp(sun_col, halo);
+				}
+			}
+		} else {
+			float t = CLAMP(Math::pow(1.0f + vy, inv_ground_curve), 0.0f, 1.0f);
+			c = sky_state.ground_bottom_color.lerp(sky_state.ground_horizon_color, t) * sky_state.ground_energy;
+		}
+		c = c * sky_state.energy_multiplier;
+		if (has_cover) {
+			c = c * sky_state.cover_modulate;
+		}
+		return _apply_tonemap_srgb(c);
+	};
+
+	const int segs_u = 24;
+	const int segs_v = 12;
+	for (int j = 0; j < segs_v; j++) {
+		float v0 = (float)j / (float)segs_v;
+		float v1 = (float)(j + 1) / (float)segs_v;
+		float phi0 = v0 * (float)Math::PI;
+		float phi1 = v1 * (float)Math::PI;
+		float y0 = Math::cos(phi0), r0 = Math::sin(phi0);
+		float y1 = Math::cos(phi1), r1 = Math::sin(phi1);
+
+		GX_Begin(GX_TRIANGLESTRIP, GX_VTXFMT0, (u16)((segs_u + 1) * 2));
+		for (int i = 0; i <= segs_u; i++) {
+			float u = (float)i / (float)segs_u;
+			float theta = u * (float)(Math::PI * 2.0);
+			float sx = Math::sin(theta);
+			float cz = -Math::cos(theta);
+
+			Vector3 d0(r0 * sx, y0, r0 * cz);
+			Color c0 = eval_sky_color(d0);
+			GX_Position3f32(d0.x * radius, d0.y * radius, d0.z * radius);
+			GX_Normal3f32(0.0f, 1.0f, 0.0f);
+			GX_Color4u8((u8)(c0.r * 255.0f), (u8)(c0.g * 255.0f), (u8)(c0.b * 255.0f), 255);
+			GX_TexCoord2f32(u, v0);
+
+			Vector3 d1(r1 * sx, y1, r1 * cz);
+			Color c1 = eval_sky_color(d1);
+			GX_Position3f32(d1.x * radius, d1.y * radius, d1.z * radius);
+			GX_Normal3f32(0.0f, 1.0f, 0.0f);
+			GX_Color4u8((u8)(c1.r * 255.0f), (u8)(c1.g * 255.0f), (u8)(c1.b * 255.0f), 255);
+			GX_TexCoord2f32(u, v1);
+		}
+		GX_End();
+	}
+
+	// Restore 3D state for transparent pass
+	GX_SetNumChans(2);
+	_setup_gx_fog();
+#endif
+}
+
+void GXRendererWii::_submit_verts(const Vector<Vertex3D> &p_vertices, const MaterialState &p_mat) {
+#ifdef WII_ENABLED
+	Color alb = _adjust_color(p_mat.albedo);
+	if (p_mat.unshaded) {
+		alb = _apply_tonemap_srgb(p_mat.albedo);
+	}
+	bool has_uv_xform = (p_mat.uv_scale != Vector2(1.0f, 1.0f) || p_mat.uv_offset != Vector2(0.0f, 0.0f));
+
+	const int max_batch = 60000;
+	int total = p_vertices.size();
+	for (int offset = 0; offset < total; offset += max_batch) {
+		int count = MIN(max_batch, total - offset);
+		GX_Begin(GX_TRIANGLES, GX_VTXFMT0, (u16)count);
+		for (int i = offset; i < offset + count; i++) {
+			const Vertex3D &v = p_vertices[i];
+			Color c = p_mat.use_vertex_color ? (v.color * alb) : alb;
+			float tu = has_uv_xform ? (v.uv.x * p_mat.uv_scale.x + p_mat.uv_offset.x) : v.uv.x;
+			float tv = has_uv_xform ? (v.uv.y * p_mat.uv_scale.y + p_mat.uv_offset.y) : v.uv.y;
+			GX_Position3f32(v.position.x, v.position.y, v.position.z);
+			GX_Normal3f32(v.normal.x, v.normal.y, v.normal.z);
+			GX_Color4u8(
+					(u8)(CLAMP(c.r, 0.0f, 1.0f) * 255.0f),
+					(u8)(CLAMP(c.g, 0.0f, 1.0f) * 255.0f),
+					(u8)(CLAMP(c.b, 0.0f, 1.0f) * 255.0f),
+					(u8)(CLAMP(c.a, 0.0f, 1.0f) * 255.0f));
+			GX_TexCoord2f32(tu, tv);
+		}
+		GX_End();
+	}
 #endif
 }
 
@@ -521,59 +799,131 @@ void GXRendererWii::draw_mesh_3d(const Transform3D &p_model_transform, const Vec
 		GX_LoadNrmMtxImm(mv, GX_PNMTX0);
 	}
 
-	// Godot's primitive winding matches Wii GX's default GX_CULL_BACK.
-	GX_SetCullMode(p_mat.cull_mode == 2 ? GX_CULL_NONE : (p_mat.cull_mode == 1 ? GX_CULL_FRONT : GX_CULL_BACK));
-	GX_SetZMode(GX_TRUE, GX_LEQUAL, p_mat.transparent ? GX_FALSE : GX_TRUE);
-	if (p_mat.transparent) {
-		GX_SetBlendMode(GX_BM_BLEND, GX_BL_SRCALPHA, GX_BL_INVSRCALPHA, GX_LO_CLEAR);
+	// Flip winding when a node has negative scale (mirrored geometry), matching Godot desktop
+	bool neg_scale = (b.determinant() < 0.0f);
+	u8 gx_cull = GX_CULL_BACK;
+	if (p_mat.cull_mode == 2) {
+		gx_cull = GX_CULL_NONE;
+	} else if (p_mat.cull_mode == 1) {
+		gx_cull = neg_scale ? GX_CULL_BACK : GX_CULL_FRONT;
 	} else {
-		GX_SetBlendMode(GX_BM_NONE, GX_BL_ONE, GX_BL_ZERO, GX_LO_CLEAR);
+		gx_cull = neg_scale ? GX_CULL_FRONT : GX_CULL_BACK;
 	}
+	GX_SetCullMode(gx_cull);
+
+	// Per-material fog override
+	if (p_mat.disable_fog && config.enable_fog) {
+		GXColor zero = { 0, 0, 0, 0 };
+		GX_SetFog(GX_FOG_NONE, 0.0f, 1.0f, cam_near, cam_far, zero);
+	} else if (config.enable_fog) {
+		_setup_gx_fog();
+	}
+
+	// Check if any omni/spot light requires GX_AF_SPOT attenuation
+	bool has_local_light = false;
+	for (int i = 0; i < frame_lights.size() && i < 4; i++) {
+		if (frame_lights[i].type != LIGHT_DIRECTIONAL) {
+			has_local_light = true;
+			break;
+		}
+	}
+
+	// diffuse + specular lighting
+	bool use_spec = (!p_mat.unshaded && active_spec_mask != 0 && p_mat.specular > 0.02f && p_mat.roughness < 0.98f);
 	if (p_mat.unshaded) {
+		GX_SetNumChans(1);
 		GX_SetChanCtrl(GX_COLOR0A0, GX_DISABLE, GX_SRC_REG, GX_SRC_VTX, GX_LIGHTNULL, GX_DF_NONE, GX_AF_NONE);
 	} else {
-		GX_SetChanCtrl(GX_COLOR0A0, GX_ENABLE, GX_SRC_REG, GX_SRC_VTX, active_light_mask, GX_DF_CLAMP, GX_AF_NONE);
+		GX_SetNumChans(use_spec ? 2 : 1);
+		GX_SetChanCtrl(GX_COLOR0A0, GX_ENABLE, GX_SRC_REG, GX_SRC_VTX, active_light_mask, GX_DF_CLAMP, has_local_light ? GX_AF_SPOT : GX_AF_NONE);
+		if (use_spec) {
+			float smooth = CLAMP(1.0f - p_mat.roughness, 0.0f, 1.0f);
+			float shininess = 6.0f + smooth * 22.0f;
+			_upload_spec_shininess(shininess);
+			float spec_strength = CLAMP(p_mat.specular * (0.55f + smooth * 1.35f), 0.0f, 1.0f);
+			Color spec_tint = Color(1, 1, 1, 1).lerp(p_mat.albedo, p_mat.metallic);
+			GXColor smat = {
+				(u8)(CLAMP(spec_tint.r * spec_strength, 0.0f, 1.0f) * 255.0f),
+				(u8)(CLAMP(spec_tint.g * spec_strength, 0.0f, 1.0f) * 255.0f),
+				(u8)(CLAMP(spec_tint.b * spec_strength, 0.0f, 1.0f) * 255.0f),
+				255
+			};
+			GX_SetChanMatColor(GX_COLOR1A1, smat);
+			GX_SetChanCtrl(GX_COLOR1A1, GX_ENABLE, GX_SRC_REG, GX_SRC_REG, active_spec_mask, GX_DF_NONE, GX_AF_SPEC);
+		}
 	}
-	_bind_texture(p_mat.texture_key);
 
-	bool has_emission = (p_mat.emission.r > 0.005f || p_mat.emission.g > 0.005f || p_mat.emission.b > 0.005f);
-	if (has_emission) {
-		GXColor kcol = {
-			(u8)(CLAMP(p_mat.emission.r, 0.0f, 1.0f) * 255.0f),
-			(u8)(CLAMP(p_mat.emission.g, 0.0f, 1.0f) * 255.0f),
-			(u8)(CLAMP(p_mat.emission.b, 0.0f, 1.0f) * 255.0f),
-			0
-		};
-		GX_SetNumTevStages(2);
-		GX_SetTevKColor(GX_KCOLOR0, kcol);
-		GX_SetTevKColorSel(GX_TEVSTAGE1, GX_TEV_KCSEL_K0);
-		GX_SetTevOrder(GX_TEVSTAGE1, GX_TEXCOORDNULL, GX_TEXMAP_NULL, GX_COLORNULL);
-		GX_SetTevColorIn(GX_TEVSTAGE1, GX_CC_ZERO, GX_CC_KONST, GX_CC_ONE, GX_CC_CPREV);
+	_bind_texture(p_mat.texture_key, p_mat.nearest_filter);
+
+	// Build TEV stage chain: Stage 0 = Diffuse*Tex, optional Stage 1 = +Specular, optional Stage 2 = +Emission
+	int stages = 1;
+	if (use_spec) {
+		GX_SetTevOrder(GX_TEVSTAGE1, GX_TEXCOORDNULL, GX_TEXMAP_NULL, GX_COLOR1A1);
+		GX_SetTevColorIn(GX_TEVSTAGE1, GX_CC_ZERO, GX_CC_RASC, GX_CC_ONE, GX_CC_CPREV);
 		GX_SetTevColorOp(GX_TEVSTAGE1, GX_TEV_ADD, GX_TB_ZERO, GX_CS_SCALE_1, GX_TRUE, GX_TEVPREV);
 		GX_SetTevAlphaIn(GX_TEVSTAGE1, GX_CA_ZERO, GX_CA_ZERO, GX_CA_ZERO, GX_CA_APREV);
 		GX_SetTevAlphaOp(GX_TEVSTAGE1, GX_TEV_ADD, GX_TB_ZERO, GX_CS_SCALE_1, GX_TRUE, GX_TEVPREV);
-	} else {
-		GX_SetNumTevStages(1);
+		stages = 2;
 	}
 
-	const int max_batch = 60000;
-	int total = p_vertices.size();
-	for (int offset = 0; offset < total; offset += max_batch) {
-		int count = MIN(max_batch, total - offset);
-		GX_Begin(GX_TRIANGLES, GX_VTXFMT0, (u16)count);
-		for (int i = offset; i < offset + count; i++) {
-			const Vertex3D &v = p_vertices[i];
-			Color c = v.color * p_mat.albedo;
-			GX_Position3f32(v.position.x, v.position.y, v.position.z);
-			GX_Normal3f32(v.normal.x, v.normal.y, v.normal.z);
-			GX_Color4u8(
-					(u8)(CLAMP(c.r, 0.0f, 1.0f) * 255.0f),
-					(u8)(CLAMP(c.g, 0.0f, 1.0f) * 255.0f),
-					(u8)(CLAMP(c.b, 0.0f, 1.0f) * 255.0f),
-					(u8)(CLAMP(c.a, 0.0f, 1.0f) * 255.0f));
-			GX_TexCoord2f32(v.uv.x, v.uv.y);
+	bool has_emission = (p_mat.emission.r > 0.005f || p_mat.emission.g > 0.005f || p_mat.emission.b > 0.005f);
+	if (has_emission) {
+		u8 em_stage = (stages == 2) ? GX_TEVSTAGE2 : GX_TEVSTAGE1;
+		Color em = _apply_tonemap_srgb(p_mat.emission);
+		GXColor kcol = {
+			(u8)(CLAMP(em.r, 0.0f, 1.0f) * 255.0f),
+			(u8)(CLAMP(em.g, 0.0f, 1.0f) * 255.0f),
+			(u8)(CLAMP(em.b, 0.0f, 1.0f) * 255.0f),
+			0
+		};
+		GX_SetTevKColor(GX_KCOLOR0, kcol);
+		GX_SetTevKColorSel(em_stage, GX_TEV_KCSEL_K0);
+		GX_SetTevOrder(em_stage, GX_TEXCOORDNULL, GX_TEXMAP_NULL, GX_COLORNULL);
+		GX_SetTevColorIn(em_stage, GX_CC_ZERO, GX_CC_KONST, GX_CC_ONE, GX_CC_CPREV);
+		GX_SetTevColorOp(em_stage, GX_TEV_ADD, GX_TB_ZERO, GX_CS_SCALE_1, GX_TRUE, GX_TEVPREV);
+		GX_SetTevAlphaIn(em_stage, GX_CA_ZERO, GX_CA_ZERO, GX_CA_ZERO, GX_CA_APREV);
+		GX_SetTevAlphaOp(em_stage, GX_TEV_ADD, GX_TB_ZERO, GX_CS_SCALE_1, GX_TRUE, GX_TEVPREV);
+		stages++;
+	}
+	GX_SetNumTevStages((u8)stages);
+
+	u8 z_test = p_mat.no_depth_test ? GX_FALSE : GX_TRUE;
+
+	if (p_mat.alpha_scissor) {
+		// Cutout alpha: depth compare AFTER texturing so discarded pixels never write Z
+		u8 ref = (u8)(CLAMP(p_mat.alpha_scissor_threshold, 0.0f, 1.0f) * 255.0f);
+		GX_SetColorUpdate(GX_TRUE);
+		GX_SetZCompLoc(GX_FALSE);
+		GX_SetAlphaCompare(GX_GEQUAL, ref, GX_AOP_AND, GX_ALWAYS, 0);
+		GX_SetZMode(z_test, GX_LEQUAL, p_mat.depth_draw_mode == 2 ? GX_FALSE : GX_TRUE);
+		GX_SetBlendMode(GX_BM_NONE, GX_BL_ONE, GX_BL_ZERO, GX_LO_CLEAR);
+		_submit_verts(p_vertices, p_mat);
+		GX_SetAlphaCompare(GX_ALWAYS, 0, GX_AOP_AND, GX_ALWAYS, 0);
+		GX_SetZCompLoc(GX_TRUE);
+	} else if (p_mat.transparent) {
+		// depth pre-pass for opaque pixels in blended meshes (fixes double-sided glb sorting)
+		bool do_prepass = (p_mat.depth_draw_mode != 2) && (p_mat.depth_prepass || p_mat.depth_draw_mode == 1 || p_mat.albedo.a >= 0.95f);
+		if (do_prepass) {
+			GX_SetColorUpdate(GX_FALSE);
+			GX_SetZCompLoc(GX_FALSE);
+			GX_SetAlphaCompare(GX_GEQUAL, 192, GX_AOP_AND, GX_ALWAYS, 0);
+			GX_SetZMode(z_test, GX_LEQUAL, GX_TRUE);
+			GX_SetBlendMode(GX_BM_NONE, GX_BL_ONE, GX_BL_ZERO, GX_LO_CLEAR);
+			_submit_verts(p_vertices, p_mat);
+			GX_SetColorUpdate(GX_TRUE);
+			GX_SetAlphaCompare(GX_ALWAYS, 0, GX_AOP_AND, GX_ALWAYS, 0);
+			GX_SetZCompLoc(GX_TRUE);
 		}
-		GX_End();
+		GX_SetZMode(z_test, GX_LEQUAL, p_mat.depth_draw_mode == 1 ? GX_TRUE : GX_FALSE);
+		GX_SetBlendMode(GX_BM_BLEND, GX_BL_SRCALPHA, GX_BL_INVSRCALPHA, GX_LO_CLEAR);
+		_submit_verts(p_vertices, p_mat);
+	} else {
+		GX_SetColorUpdate(GX_TRUE);
+		GX_SetZCompLoc(GX_TRUE);
+		GX_SetAlphaCompare(GX_ALWAYS, 0, GX_AOP_AND, GX_ALWAYS, 0);
+		GX_SetZMode(z_test, GX_LEQUAL, p_mat.depth_draw_mode == 2 ? GX_FALSE : GX_TRUE);
+		GX_SetBlendMode(GX_BM_NONE, GX_BL_ONE, GX_BL_ZERO, GX_LO_CLEAR);
+		_submit_verts(p_vertices, p_mat);
 	}
 #endif
 }
@@ -591,8 +941,12 @@ void GXRendererWii::begin_2d() {
 	Mtx ident;
 	guMtxIdentity(ident);
 	GX_LoadPosMtxImm(ident, GX_PNMTX0);
+	GX_SetNumChans(1);
 	GX_SetChanCtrl(GX_COLOR0A0, GX_DISABLE, GX_SRC_REG, GX_SRC_VTX, GX_LIGHTNULL, GX_DF_NONE, GX_AF_NONE);
 	GX_SetNumTevStages(1);
+	GX_SetColorUpdate(GX_TRUE);
+	GX_SetZCompLoc(GX_TRUE);
+	GX_SetAlphaCompare(GX_ALWAYS, 0, GX_AOP_AND, GX_ALWAYS, 0);
 	GX_SetZMode(GX_FALSE, GX_ALWAYS, GX_FALSE);
 	GX_SetCullMode(GX_CULL_NONE);
 	GX_SetBlendMode(GX_BM_BLEND, GX_BL_SRCALPHA, GX_BL_INVSRCALPHA, GX_LO_CLEAR);
@@ -604,6 +958,15 @@ void GXRendererWii::begin_2d() {
 void GXRendererWii::draw_rect_2d(const Rect2 &p_rect, const Color &p_color) {
 	_bind_texture(0);
 	draw_quad_2d(p_rect, Rect2(0, 0, 1, 1), p_color);
+}
+
+void GXRendererWii::draw_rect_outline_2d(const Rect2 &p_rect, const Color &p_color, float p_width) {
+	float w = MAX(1.0f, p_width);
+	_bind_texture(0);
+	draw_quad_2d(Rect2(p_rect.position.x, p_rect.position.y, p_rect.size.x, w), Rect2(0, 0, 1, 1), p_color);
+	draw_quad_2d(Rect2(p_rect.position.x, p_rect.position.y + p_rect.size.y - w, p_rect.size.x, w), Rect2(0, 0, 1, 1), p_color);
+	draw_quad_2d(Rect2(p_rect.position.x, p_rect.position.y, w, p_rect.size.y), Rect2(0, 0, 1, 1), p_color);
+	draw_quad_2d(Rect2(p_rect.position.x + p_rect.size.x - w, p_rect.position.y, w, p_rect.size.y), Rect2(0, 0, 1, 1), p_color);
 }
 
 void GXRendererWii::draw_triangles_2d(const Vector<Vector2> &p_points, const Color &p_color) {
@@ -666,7 +1029,6 @@ void GXRendererWii::draw_text_2d(const Vector2 &p_pos, const String &p_text, flo
 	if (!config.enable_2d || p_text.is_empty()) {
 		return;
 	}
-	// Compact 5x7 uppercase/ASCII bitmap glyphs for crisp Wii GX UI text (Label, Button, HUD).
 	static const uint8_t font5x7[64][5] = {
 		{0x00,0x00,0x00,0x00,0x00}, // ' '
 		{0x00,0x00,0x5F,0x00,0x00}, // '!'

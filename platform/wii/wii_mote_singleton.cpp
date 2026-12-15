@@ -45,6 +45,8 @@
 namespace {
 struct ChannelState {
 	bool connected = false;
+	bool format_applied = false;
+	int connect_frames = 0;
 	uint32_t buttons_held = 0;
 	uint32_t buttons_down = 0;
 	uint32_t buttons_up = 0;
@@ -70,15 +72,25 @@ inline bool _valid_chan(int p_channel) {
 }
 
 inline Vector2 _normalize_joystick(const joystick_t &p_js) {
-	float x = 0.0f;
-	float y = 0.0f;
-	if (p_js.max.x > p_js.min.x) {
-		x = ((float)p_js.pos.x - (float)p_js.center.x) / (float)(p_js.max.x - p_js.center.x);
+	// libogc/wiiuse pre-calculates calibrated angle (0=up, 90=right) and magnitude (0..1)
+	if (p_js.mag > 0.01f) {
+		float rad = Math::deg_to_rad(p_js.ang);
+		float x = Math::sin(rad) * p_js.mag;
+		float y = Math::cos(rad) * p_js.mag;
+		return Vector2(CLAMP(x, -1.0f, 1.0f), CLAMP(y, -1.0f, 1.0f));
 	}
-	if (p_js.max.y > p_js.min.y) {
-		y = ((float)p_js.pos.y - (float)p_js.center.y) / (float)(p_js.max.y - p_js.center.y);
+	if (p_js.pos.x != 0 || p_js.pos.y != 0) {
+		float cx = (p_js.max.x > p_js.min.x && p_js.max.x > p_js.center.x) ? (float)p_js.center.x : 128.0f;
+		float sx = (p_js.max.x > p_js.min.x && p_js.max.x > p_js.center.x) ? (float)(p_js.max.x - p_js.center.x) : 96.0f;
+		float cy = (p_js.max.y > p_js.min.y && p_js.max.y > p_js.center.y) ? (float)p_js.center.y : 128.0f;
+		float sy = (p_js.max.y > p_js.min.y && p_js.max.y > p_js.center.y) ? (float)(p_js.max.y - p_js.center.y) : 96.0f;
+		float x = ((float)p_js.pos.x - cx) / sx;
+		float y = ((float)p_js.pos.y - cy) / sy;
+		if (Math::abs(x) > 0.08f || Math::abs(y) > 0.08f) {
+			return Vector2(CLAMP(x, -1.0f, 1.0f), CLAMP(y, -1.0f, 1.0f));
+		}
 	}
-	return Vector2(CLAMP(x, -1.0f, 1.0f), CLAMP(y, -1.0f, 1.0f));
+	return Vector2();
 }
 } // namespace
 
@@ -89,12 +101,17 @@ void WiiMote::poll() {
 
 	for (int ch = 0; ch < MAX_CHANNELS; ch++) {
 		u32 type = 0;
-		bool now_connected = (WPAD_Probe(ch, &type) == WPAD_ERR_NONE);
+		s32 probe_res = WPAD_Probe(ch, &type);
+		bool now_connected = (probe_res != WPAD_ERR_NO_CONTROLLER);
 		if (now_connected && !g_channels[ch].connected) {
 			g_channels[ch].connected = true;
+			g_channels[ch].format_applied = false;
+			g_channels[ch].connect_frames = 0;
 			emit_signal("controller_connected", ch);
 		} else if (!now_connected && g_channels[ch].connected) {
 			g_channels[ch].connected = false;
+			g_channels[ch].format_applied = false;
+			g_channels[ch].connect_frames = 0;
 			emit_signal("controller_disconnected", ch);
 		}
 
@@ -108,6 +125,19 @@ void WiiMote::poll() {
 			g_channels[ch].buttons_down = 0;
 			g_channels[ch].buttons_up = 0;
 			continue;
+		}
+
+		// wait for extension handshake (Nunchuk/Classic) to settle before enabling ACC+IR format
+		if (!g_channels[ch].format_applied && probe_res == WPAD_ERR_NONE) {
+			g_channels[ch].connect_frames++;
+			WPADData *wd = WPAD_Data(ch);
+			bool has_ext = (type != WPAD_EXP_NONE) || (wd && wd->exp.type != WPAD_EXP_NONE);
+			if (has_ext || g_channels[ch].connect_frames >= 20) {
+				WPAD_SetDataFormat(ch, WPAD_FMT_BTNS_ACC_IR);
+				WPAD_SetVRes(ch, 640, 480);
+				g_channels[ch].format_applied = true;
+				SYS_Report("[GODOT-WII] Wiimote %d ready (ext=%u, dp=0x%x)\n", ch, (unsigned)(wd ? wd->exp.type : type), wd ? (unsigned)wd->data_present : 0u);
+			}
 		}
 
 		g_channels[ch].buttons_held = WPAD_ButtonsHeld(ch);
@@ -162,6 +192,15 @@ float WiiMote::get_battery_level(int p_channel) const {
 
 int WiiMote::get_extension_type(int p_channel) const {
 	if (!_valid_chan(p_channel)) return EXT_NONE;
+	WPADData *data = WPAD_Data(p_channel);
+	if (data) {
+		if (data->exp.type == WPAD_EXP_NUNCHUK) return EXT_NUNCHUK;
+		if (data->exp.type == WPAD_EXP_CLASSIC) return EXT_CLASSIC;
+	}
+	expansion_t exp;
+	WPAD_Expansion(p_channel, &exp);
+	if (exp.type == WPAD_EXP_NUNCHUK) return EXT_NUNCHUK;
+	if (exp.type == WPAD_EXP_CLASSIC) return EXT_CLASSIC;
 	u32 type = WPAD_EXP_NONE;
 	if (WPAD_Probe(p_channel, &type) != WPAD_ERR_NONE) return EXT_NONE;
 	if (type == WPAD_EXP_NUNCHUK) return EXT_NUNCHUK;
@@ -240,6 +279,10 @@ bool WiiMote::is_shaking(int p_channel, float p_threshold) const {
 
 Vector2 WiiMote::get_nunchuk_stick(int p_channel) const {
 	if (!_valid_chan(p_channel)) return Vector2();
+	WPADData *data = WPAD_Data(p_channel);
+	if (data && data->exp.type == WPAD_EXP_NUNCHUK) {
+		return _normalize_joystick(data->exp.nunchuk.js);
+	}
 	expansion_t exp;
 	WPAD_Expansion(p_channel, &exp);
 	return (exp.type == WPAD_EXP_NUNCHUK) ? _normalize_joystick(exp.nunchuk.js) : Vector2();

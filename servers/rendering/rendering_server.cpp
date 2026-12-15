@@ -1466,8 +1466,8 @@ Array RenderingServer::_get_array_from_surface(uint64_t p_format, Vector<uint8_t
 							float *tangentsw = tangents.ptrw();
 
 							for (int j = 0; j < p_vertex_len; j++) {
-								const uint32_t n = *(const uint32_t *)&r[j * normal_elem_size + offsets[RSE::ARRAY_NORMAL]];
-								Vector3 axis = Vector3::octahedron_decode(Vector2((n & 0xFFFF) / 65535.0, ((n >> 16) & 0xFFFF) / 65535.0));
+								const uint16_t *n = reinterpret_cast<const uint16_t *>(&r[j * normal_elem_size + offsets[RSE::ARRAY_NORMAL]]);
+								Vector3 axis = Vector3::octahedron_decode(Vector2(float(n[0]) / 65535.0, float(n[1]) / 65535.0));
 
 								const uint16_t *v = reinterpret_cast<const uint16_t *>(&r[j * vertex_elem_size + offsets[i]]);
 								Vector3 vec = Vector3(float(v[0]) / 65535.0, float(v[1]) / 65535.0, float(v[2]) / 65535.0);
@@ -1507,9 +1507,9 @@ Array RenderingServer::_get_array_from_surface(uint64_t p_format, Vector<uint8_t
 					Vector3 *w = arr.ptrw();
 
 					for (int j = 0; j < p_vertex_len; j++) {
-						const uint32_t v = *(const uint32_t *)&r[j * normal_elem_size + offsets[i]];
+						const uint16_t *v = reinterpret_cast<const uint16_t *>(&r[j * normal_elem_size + offsets[i]]);
 
-						w[j] = Vector3::octahedron_decode(Vector2((v & 0xFFFF) / 65535.0, ((v >> 16) & 0xFFFF) / 65535.0));
+						w[j] = Vector3::octahedron_decode(Vector2(float(v[0]) / 65535.0, float(v[1]) / 65535.0));
 					}
 
 					ret[i] = arr;
@@ -1524,9 +1524,9 @@ Array RenderingServer::_get_array_from_surface(uint64_t p_format, Vector<uint8_t
 					float *w = arr.ptrw();
 
 					for (int j = 0; j < p_vertex_len; j++) {
-						const uint32_t v = *(const uint32_t *)&r[j * normal_elem_size + offsets[i]];
+						const uint16_t *v = reinterpret_cast<const uint16_t *>(&r[j * normal_elem_size + offsets[i]]);
 						float tangent_sign;
-						Vector3 res = Vector3::octahedron_tangent_decode(Vector2((v & 0xFFFF) / 65535.0, ((v >> 16) & 0xFFFF) / 65535.0), &tangent_sign);
+						Vector3 res = Vector3::octahedron_tangent_decode(Vector2(float(v[0]) / 65535.0, float(v[1]) / 65535.0), &tangent_sign);
 						w[j * 4 + 0] = res.x;
 						w[j * 4 + 1] = res.y;
 						w[j * 4 + 2] = res.z;

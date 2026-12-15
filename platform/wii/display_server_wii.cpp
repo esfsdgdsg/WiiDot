@@ -34,9 +34,11 @@
 
 #include "core/config/engine.h"
 #include "core/config/project_settings.h"
+#include "core/io/file_access.h"
 #include "core/math/geometry_2d.h"
 #include "core/os/os.h"
 #include "core/templates/hash_map.h"
+#include "core/templates/hash_set.h"
 #include "scene/2d/animated_sprite_2d.h"
 #include "scene/2d/cpu_particles_2d.h"
 #include "scene/2d/line_2d.h"
@@ -47,6 +49,7 @@
 #include "scene/3d/light_3d.h"
 #include "scene/3d/mesh_instance_3d.h"
 #include "scene/3d/multimesh_instance_3d.h"
+#include "scene/3d/skeleton_3d.h"
 #include "scene/3d/sprite_3d.h"
 #include "scene/3d/world_environment.h"
 #include "scene/gui/button.h"
@@ -59,33 +62,57 @@
 #include "scene/gui/progress_bar.h"
 #include "scene/gui/rich_text_label.h"
 #include "scene/gui/slider.h"
+#include "scene/gui/text_edit.h"
 #include "scene/gui/texture_button.h"
 #include "scene/gui/texture_progress_bar.h"
 #include "scene/gui/texture_rect.h"
 #include "scene/main/scene_tree.h"
 #include "scene/main/window.h"
+#include "scene/resources/3d/sky_material.h"
 #include "scene/resources/environment.h"
 #include "scene/resources/font.h"
 #include "scene/resources/material.h"
-#include "servers/text/text_server.h"
 #include "scene/resources/mesh.h"
 #include "scene/resources/sky.h"
-#include "scene/resources/3d/sky_material.h"
+#include "scene/resources/style_box_flat.h"
 #include "servers/rendering/dummy/rasterizer_dummy.h"
+#include "servers/text/text_server.h"
+
+static const char *g_embedded_cfg_ptr = nullptr;
+static uint32_t g_embedded_cfg_len = 0;
+
+void wii_set_embedded_cfg(const char *p_ptr, uint32_t p_len) {
+	g_embedded_cfg_ptr = p_ptr;
+	g_embedded_cfg_len = p_len;
+}
 
 namespace {
 
 static HashMap<uint64_t, Vector<GXRendererWii::Vertex3D>> g_mesh_cache;
+static HashSet<uint64_t> g_failed_textures;
+static HashMap<uint64_t, float> g_roughness_cache;
+
+// Wii On-Screen Keyboard state for interactive LineEdit / TextEdit
+static ObjectID g_osk_target_id;
+static bool g_osk_is_multiline = false;
+static bool g_osk_shift = false;
 
 static uint64_t _ensure_gx_texture(const Ref<Texture2D> &p_tex, GXRendererWii &r_gx) {
 	if (p_tex.is_null()) {
 		return 0;
 	}
 	uint64_t key = (uint64_t)p_tex->get_instance_id();
+	if (g_failed_textures.has(key)) {
+		return 0;
+	}
 	if (!r_gx.has_texture(key)) {
 		Ref<Image> img = p_tex->get_image();
 		if (img.is_valid() && !img->is_empty()) {
-			r_gx.upload_texture(key, img);
+			if (!r_gx.upload_texture(key, img)) {
+				g_failed_textures.insert(key);
+			}
+		} else {
+			g_failed_textures.insert(key);
 		}
 	}
 	return r_gx.has_texture(key) ? key : 0;
@@ -122,7 +149,7 @@ static const Vector<GXRendererWii::Vertex3D> *_get_surface_tris(const Ref<Mesh> 
 	};
 
 	if (!indices.is_empty()) {
-		int max_idx = MIN((int)indices.size(), 12000);
+		int max_idx = MIN((int)indices.size(), 120000);
 		out.reserve(max_idx);
 		for (int i = 0; i + 2 < max_idx; i += 3) {
 			int i0 = indices[i], i1 = indices[i + 1], i2 = indices[i + 2];
@@ -133,7 +160,7 @@ static const Vector<GXRendererWii::Vertex3D> *_get_surface_tris(const Ref<Mesh> 
 			}
 		}
 	} else {
-		int max_v = MIN((int)verts.size(), 12000);
+		int max_v = MIN((int)verts.size(), 120000);
 		out.reserve(max_v);
 		for (int i = 0; i + 2 < max_v; i += 3) {
 			push_vert(i);
@@ -146,33 +173,122 @@ static const Vector<GXRendererWii::Vertex3D> *_get_surface_tris(const Ref<Mesh> 
 	return &g_mesh_cache[cache_key];
 }
 
-static void _collect_lights_and_env(Node *p_node, Vector<GXRendererWii::LightInfo> &r_lights, GXRendererWii &r_gx) {
+struct DrawItem3D {
+	Transform3D xform;
+	const Vector<GXRendererWii::Vertex3D> *verts_ptr = nullptr;
+	Vector<GXRendererWii::Vertex3D> owned_verts;
+	GXRendererWii::MaterialState mat;
+	float cam_dist_sq = 0.0f;
+};
+
+static void _collect_lights_and_env(Node *p_node, Vector<GXRendererWii::LightInfo> &r_lights, GXRendererWii &r_gx, bool &r_found_env) {
 	if (!p_node) return;
 
-	if (WorldEnvironment *we = Object::cast_to<WorldEnvironment>(p_node)) {
-		Ref<Environment> env = we->get_environment();
-		if (env.is_valid()) {
-			if (env->get_background() == Environment::BG_COLOR) {
-				r_gx.set_clear_color(env->get_bg_color());
-			} else if (env->get_background() == Environment::BG_SKY && env->get_sky().is_valid()) {
-				Ref<Material> sm = env->get_sky()->get_material();
-				if (ProceduralSkyMaterial *psm = Object::cast_to<ProceduralSkyMaterial>(sm.ptr())) {
-					r_gx.set_clear_color(psm->get_sky_top_color().lerp(psm->get_sky_horizon_color(), 0.5f));
+	if (!r_found_env) {
+		if (WorldEnvironment *we = Object::cast_to<WorldEnvironment>(p_node)) {
+			Ref<Environment> env = we->get_environment();
+			if (env.is_valid()) {
+				r_found_env = true;
+
+				// Tonemapping + Adjustments
+				GXRendererWii::TonemapState tm;
+				tm.mode = (int)env->get_tonemapper();
+				tm.exposure = env->get_tonemap_exposure();
+				tm.white = env->get_tonemap_white();
+				tm.adj_enabled = env->is_adjustment_enabled();
+				tm.brightness = env->get_adjustment_brightness();
+				tm.contrast = env->get_adjustment_contrast();
+				tm.saturation = env->get_adjustment_saturation();
+				r_gx.set_tonemap(tm);
+
+				// Background & Skybox
+				GXRendererWii::SkyState sky;
+				Color sky_avg(0.45f, 0.45f, 0.45f, 1.0f);
+				float bg_e = env->get_bg_energy_multiplier();
+				Environment::BGMode bgm = env->get_background();
+				if (bgm == Environment::BG_COLOR) {
+					Color bgc = env->get_bg_color() * bg_e;
+					r_gx.set_clear_color(bgc);
+					sky_avg = bgc;
+				} else if (bgm == Environment::BG_SKY && env->get_sky().is_valid()) {
+					sky.rotation = Basis::from_euler(env->get_sky_rotation());
+					Ref<Material> sm = env->get_sky()->get_material();
+					if (ProceduralSkyMaterial *psm = Object::cast_to<ProceduralSkyMaterial>(sm.ptr())) {
+						sky.mode = GXRendererWii::SKY_PROCEDURAL;
+						sky.sky_top_color = psm->get_sky_top_color();
+						sky.sky_horizon_color = psm->get_sky_horizon_color();
+						sky.sky_curve = psm->get_sky_curve();
+						sky.sky_energy = psm->get_sky_energy_multiplier();
+						sky.ground_bottom_color = psm->get_ground_bottom_color();
+						sky.ground_horizon_color = psm->get_ground_horizon_color();
+						sky.ground_curve = psm->get_ground_curve();
+						sky.ground_energy = psm->get_ground_energy_multiplier();
+						sky.sun_angle_max_deg = psm->get_sun_angle_max();
+						sky.sun_curve = psm->get_sun_curve();
+						sky.energy_multiplier = psm->get_energy_multiplier() * bg_e;
+						sky.texture_key = _ensure_gx_texture(psm->get_sky_cover(), r_gx);
+						sky.cover_modulate = psm->get_sky_cover_modulate();
+						Color avg_top = sky.sky_top_color.lerp(sky.sky_horizon_color, 0.5f) * sky.sky_energy;
+						Color avg_bot = sky.ground_bottom_color.lerp(sky.ground_horizon_color, 0.5f) * sky.ground_energy;
+						sky_avg = avg_top.lerp(avg_bot, 0.35f) * sky.energy_multiplier;
+						r_gx.set_clear_color(sky.sky_horizon_color * sky.sky_energy * sky.energy_multiplier);
+					} else if (PanoramaSkyMaterial *pan = Object::cast_to<PanoramaSkyMaterial>(sm.ptr())) {
+						sky.mode = GXRendererWii::SKY_PANORAMA;
+						sky.texture_key = _ensure_gx_texture(pan->get_panorama(), r_gx);
+						sky.energy_multiplier = pan->get_energy_multiplier() * bg_e;
+						sky_avg = Color(0.50f, 0.52f, 0.56f, 1.0f) * sky.energy_multiplier;
+					} else if (PhysicalSkyMaterial *phy = Object::cast_to<PhysicalSkyMaterial>(sm.ptr())) {
+						sky.mode = GXRendererWii::SKY_PHYSICAL;
+						sky.sky_top_color = phy->get_rayleigh_color();
+						sky.sky_horizon_color = phy->get_mie_color().lerp(Color(0.85f, 0.88f, 0.92f, 1.0f), 0.4f);
+						sky.sky_curve = 0.25f;
+						sky.ground_bottom_color = phy->get_ground_color();
+						sky.ground_horizon_color = sky.sky_horizon_color;
+						sky.ground_curve = 0.08f;
+						sky.energy_multiplier = phy->get_energy_multiplier() * bg_e;
+						sky_avg = sky.sky_top_color.lerp(sky.sky_horizon_color, 0.5f) * sky.energy_multiplier;
+						r_gx.set_clear_color(sky.sky_horizon_color * sky.energy_multiplier);
+					}
+				} else if (ProjectSettings::get_singleton()) {
+					Color clear = ProjectSettings::get_singleton()->get_setting("rendering/environment/defaults/default_clear_color", Color(0.3f, 0.3f, 0.3f, 1.0f));
+					r_gx.set_clear_color(clear);
+					sky_avg = clear;
+				}
+				r_gx.set_sky(sky);
+
+				// Ambient Light (honors AMBIENT_SOURCE_COLOR, SKY, BG, DISABLED + sky_contribution)
+				Color amb;
+				Environment::AmbientSource asrc = env->get_ambient_source();
+				float a_energy = env->get_ambient_light_energy();
+				if (asrc == Environment::AMBIENT_SOURCE_COLOR) {
+					amb = env->get_ambient_light_color() * a_energy;
+				} else if (asrc == Environment::AMBIENT_SOURCE_DISABLED) {
+					amb = Color(0.04f, 0.04f, 0.04f, 1.0f);
+				} else {
+					float sky_c = CLAMP(env->get_ambient_light_sky_contribution(), 0.0f, 1.0f);
+					Color base_amb = env->get_ambient_light_color().lerp(sky_avg, sky_c);
+					amb = base_amb * MAX(0.35f, a_energy) * 0.85f;
+				}
+				r_gx.set_ambient_color(Color(CLAMP(amb.r, 0.04f, 1.0f), CLAMP(amb.g, 0.04f, 1.0f), CLAMP(amb.b, 0.04f, 1.0f), 1.0f));
+
+				// Fog (Exponential or Depth mode)
+				if (env->is_fog_enabled()) {
+					Color fcol = env->get_fog_light_color() * env->get_fog_light_energy();
+					if (env->get_fog_mode() == Environment::FOG_MODE_DEPTH) {
+						r_gx.set_fog(true, env->get_fog_depth_begin(), env->get_fog_depth_end(), fcol, false);
+					} else {
+						float dens = MAX(0.0005f, env->get_fog_density());
+						float fend = CLAMP(2.5f / dens, 8.0f, 400.0f);
+						r_gx.set_fog(true, 1.0f, fend, fcol, true);
+					}
+				} else {
+					r_gx.set_fog(false, 12.0f, 65.0f, Color(0.5f, 0.5f, 0.5f, 1.0f), false);
 				}
 			}
-			Color amb;
-			if (env->get_ambient_source() == Environment::AMBIENT_SOURCE_COLOR) {
-				amb = env->get_ambient_light_color() * env->get_ambient_light_energy();
-			} else if (env->get_ambient_source() == Environment::AMBIENT_SOURCE_DISABLED) {
-				amb = Color(0.05f, 0.05f, 0.05f, 1.0f);
-			} else {
-				// AMBIENT_SOURCE_BG / AMBIENT_SOURCE_SKY (Godot default): use bright neutral/sky ambient
-				amb = Color(0.45f, 0.45f, 0.45f, 1.0f) * MAX(0.3f, env->get_ambient_light_energy());
-			}
-			r_gx.set_ambient_color(Color(CLAMP(amb.r, 0.05f, 1.0f), CLAMP(amb.g, 0.05f, 1.0f), CLAMP(amb.b, 0.05f, 1.0f), 1.0f));
-			r_gx.set_fog(env->is_fog_enabled(), 12.0f, 65.0f, env->get_fog_light_color());
 		}
-	} else if (r_lights.size() < 4) {
+	}
+
+	if (r_lights.size() < 4) {
 		if (DirectionalLight3D *dl = Object::cast_to<DirectionalLight3D>(p_node)) {
 			if (dl->is_visible_in_tree()) {
 				GXRendererWii::LightInfo li;
@@ -180,6 +296,7 @@ static void _collect_lights_and_env(Node *p_node, Vector<GXRendererWii::LightInf
 				li.direction = -dl->get_global_transform().basis.get_column(2).normalized();
 				li.color = dl->get_color();
 				li.energy = dl->get_param(Light3D::PARAM_ENERGY);
+				li.specular = dl->get_param(Light3D::PARAM_SPECULAR);
 				r_lights.push_back(li);
 			}
 		} else if (SpotLight3D *sl = Object::cast_to<SpotLight3D>(p_node)) {
@@ -190,6 +307,7 @@ static void _collect_lights_and_env(Node *p_node, Vector<GXRendererWii::LightInf
 				li.direction = -sl->get_global_transform().basis.get_column(2).normalized();
 				li.color = sl->get_color();
 				li.energy = sl->get_param(Light3D::PARAM_ENERGY);
+				li.specular = sl->get_param(Light3D::PARAM_SPECULAR);
 				li.range = sl->get_param(Light3D::PARAM_RANGE);
 				li.spot_angle_deg = sl->get_param(Light3D::PARAM_SPOT_ANGLE);
 				r_lights.push_back(li);
@@ -201,6 +319,7 @@ static void _collect_lights_and_env(Node *p_node, Vector<GXRendererWii::LightInf
 				li.position = ol->get_global_transform().origin;
 				li.color = ol->get_color();
 				li.energy = ol->get_param(Light3D::PARAM_ENERGY);
+				li.specular = ol->get_param(Light3D::PARAM_SPECULAR);
 				li.range = ol->get_param(Light3D::PARAM_RANGE);
 				r_lights.push_back(li);
 			}
@@ -208,38 +327,209 @@ static void _collect_lights_and_env(Node *p_node, Vector<GXRendererWii::LightInf
 	}
 
 	for (int i = 0; i < p_node->get_child_count(); i++) {
-		_collect_lights_and_env(p_node->get_child(i), r_lights, r_gx);
+		_collect_lights_and_env(p_node->get_child(i), r_lights, r_gx, r_found_env);
 	}
 }
 
-static void _render_live_3d(Node *p_node, GXRendererWii &r_gx) {
+static void _extract_material(const Ref<Material> &p_mat, GXRendererWii::MaterialState &r_ms, GXRendererWii &r_gx, Transform3D &r_xform, const Transform3D &p_cam_xform) {
+	r_ms.albedo = Color(1, 1, 1, 1);
+	if (BaseMaterial3D *bm = Object::cast_to<BaseMaterial3D>(p_mat.ptr())) {
+		r_ms.albedo = bm->get_albedo();
+		if (bm->get_feature(BaseMaterial3D::FEATURE_EMISSION)) {
+			r_ms.emission = bm->get_emission() * bm->get_emission_energy_multiplier();
+		}
+		r_ms.metallic = bm->get_metallic();
+		r_ms.roughness = bm->get_roughness();
+		// Sample average roughness from roughness_texture (glTF sets scalar roughness=1.0 when a map is bound)
+		Ref<Texture2D> rtex = bm->get_texture(BaseMaterial3D::TEXTURE_ROUGHNESS);
+		if (rtex.is_valid()) {
+			uint64_t rkey = (uint64_t)rtex->get_instance_id();
+			if (!g_roughness_cache.has(rkey)) {
+				float avg_r = 0.25f;
+				Ref<Image> rimg = rtex->get_image();
+				if (rimg.is_valid() && !rimg->is_empty()) {
+					if (rimg->is_compressed()) {
+						// Use smallest mip or default glossy value if too large
+						if (rimg->get_width() <= 256 && rimg->get_height() <= 256) {
+							rimg = rimg->duplicate();
+							rimg->decompress();
+						}
+					}
+					if (!rimg->is_compressed()) {
+						int rw = rimg->get_width(), rh = rimg->get_height();
+						int step_x = MAX(1, rw / 8), step_y = MAX(1, rh / 8);
+						float sum = 0.0f;
+						int cnt = 0;
+						for (int y = 0; y < rh; y += step_y) {
+							for (int x = 0; x < rw; x += step_x) {
+								sum += rimg->get_pixel(x, y).g;
+								cnt++;
+							}
+						}
+						if (cnt > 0) avg_r = sum / (float)cnt;
+					}
+				}
+				g_roughness_cache[rkey] = CLAMP(avg_r, 0.04f, 1.0f);
+			}
+			r_ms.roughness *= g_roughness_cache[rkey];
+		}
+		if (bm->get_feature(BaseMaterial3D::FEATURE_CLEARCOAT)) {
+			r_ms.roughness = MIN(r_ms.roughness, 0.15f);
+		}
+		r_ms.specular = bm->get_specular();
+		r_ms.unshaded = (bm->get_shading_mode() == BaseMaterial3D::SHADING_MODE_UNSHADED);
+		BaseMaterial3D::Transparency tr = bm->get_transparency();
+		if (tr == BaseMaterial3D::TRANSPARENCY_ALPHA_SCISSOR || tr == BaseMaterial3D::TRANSPARENCY_ALPHA_HASH) {
+			r_ms.alpha_scissor = true;
+			r_ms.alpha_scissor_threshold = bm->get_alpha_scissor_threshold();
+			r_ms.transparent = false;
+		} else if (tr == BaseMaterial3D::TRANSPARENCY_ALPHA_DEPTH_PRE_PASS) {
+			r_ms.transparent = true;
+			r_ms.depth_prepass = true;
+		} else if (tr == BaseMaterial3D::TRANSPARENCY_ALPHA || r_ms.albedo.a < 0.99f) {
+			r_ms.transparent = true;
+		}
+		r_ms.depth_draw_mode = (int)bm->get_depth_draw_mode();
+		r_ms.no_depth_test = bm->get_flag(BaseMaterial3D::FLAG_DISABLE_DEPTH_TEST);
+		r_ms.disable_fog = bm->get_flag(BaseMaterial3D::FLAG_DISABLE_FOG);
+		r_ms.use_vertex_color = bm->get_flag(BaseMaterial3D::FLAG_ALBEDO_FROM_VERTEX_COLOR);
+		r_ms.cull_mode = (int)bm->get_cull_mode();
+		Vector3 uvs = bm->get_uv1_scale();
+		Vector3 uvo = bm->get_uv1_offset();
+		r_ms.uv_scale = Vector2(uvs.x, uvs.y);
+		r_ms.uv_offset = Vector2(uvo.x, uvo.y);
+		BaseMaterial3D::TextureFilter tf = bm->get_texture_filter();
+		r_ms.nearest_filter = (tf == BaseMaterial3D::TEXTURE_FILTER_NEAREST || tf == BaseMaterial3D::TEXTURE_FILTER_NEAREST_WITH_MIPMAPS || tf == BaseMaterial3D::TEXTURE_FILTER_NEAREST_WITH_MIPMAPS_ANISOTROPIC);
+		r_ms.texture_key = _ensure_gx_texture(bm->get_texture(BaseMaterial3D::TEXTURE_ALBEDO), r_gx);
+
+		BaseMaterial3D::BillboardMode bb = bm->get_billboard_mode();
+		if (bb == BaseMaterial3D::BILLBOARD_ENABLED) {
+			Vector3 sc = r_xform.basis.get_scale();
+			r_xform.basis = p_cam_xform.basis.orthonormalized().scaled(sc);
+		} else if (bb == BaseMaterial3D::BILLBOARD_FIXED_Y) {
+			Vector3 sc = r_xform.basis.get_scale();
+			Vector3 look = p_cam_xform.origin - r_xform.origin;
+			look.y = 0.0f;
+			if (look.length_squared() > 0.0001f) {
+				r_xform.basis = Basis::looking_at(-look.normalized(), Vector3(0, 1, 0)).scaled(sc);
+			}
+		}
+	} else if (ShaderMaterial *sm = Object::cast_to<ShaderMaterial>(p_mat.ptr())) {
+		Variant vcol = sm->get_shader_parameter("albedo");
+		if (vcol.get_type() != Variant::COLOR) vcol = sm->get_shader_parameter("albedo_color");
+		if (vcol.get_type() != Variant::COLOR) vcol = sm->get_shader_parameter("color");
+		if (vcol.get_type() != Variant::COLOR) vcol = sm->get_shader_parameter("tint");
+		if (vcol.get_type() == Variant::COLOR) {
+			r_ms.albedo = vcol;
+			if (r_ms.albedo.a < 0.99f) r_ms.transparent = true;
+		}
+		Variant vem = sm->get_shader_parameter("emission");
+		if (vem.get_type() != Variant::COLOR) vem = sm->get_shader_parameter("emission_color");
+		if (vem.get_type() == Variant::COLOR) {
+			r_ms.emission = vem;
+		}
+		Variant vtex = sm->get_shader_parameter("texture_albedo");
+		if (vtex.get_type() != Variant::OBJECT) vtex = sm->get_shader_parameter("albedo_texture");
+		if (vtex.get_type() != Variant::OBJECT) vtex = sm->get_shader_parameter("tex");
+		if (vtex.get_type() == Variant::OBJECT) {
+			Ref<Texture2D> stex = Object::cast_to<Texture2D>(vtex.get_validated_object());
+			r_ms.texture_key = _ensure_gx_texture(stex, r_gx);
+		}
+		if (sm->get_shader().is_valid() && sm->get_shader()->get_code().contains("unshaded")) {
+			r_ms.unshaded = true;
+		}
+	}
+}
+
+static void _collect_3d_items(Node *p_node, GXRendererWii &r_gx, const Transform3D &p_cam_xform, Vector<DrawItem3D> &r_opaque, Vector<DrawItem3D> &r_transp) {
 	if (!p_node) return;
+	auto push_item = [&](const DrawItem3D &item) {
+		if (item.mat.transparent) {
+			r_transp.push_back(item);
+		} else {
+			r_opaque.push_back(item);
+		}
+	};
+
 	if (MeshInstance3D *mi = Object::cast_to<MeshInstance3D>(p_node)) {
 		if (mi->is_visible_in_tree()) {
 			Ref<Mesh> mesh = mi->get_mesh();
 			if (mesh.is_valid()) {
-				Transform3D xform = mi->get_global_transform();
+				Transform3D base_xform = mi->get_global_transform();
+				float dist_sq = base_xform.origin.distance_squared_to(p_cam_xform.origin);
 				int scount = mesh->get_surface_count();
 				for (int s = 0; s < scount; s++) {
 					const Vector<GXRendererWii::Vertex3D> *tris = _get_surface_tris(mesh, s);
 					if (!tris || tris->is_empty()) continue;
 
-					GXRendererWii::MaterialState mat_state;
-					mat_state.albedo = Color(1, 1, 1, 1); // Neutral Godot default material color
-					Ref<Material> mat = mi->get_active_material(s);
-					if (BaseMaterial3D *bm = Object::cast_to<BaseMaterial3D>(mat.ptr())) {
-						mat_state.albedo = bm->get_albedo();
-						if (bm->get_feature(BaseMaterial3D::FEATURE_EMISSION)) {
-							mat_state.emission = bm->get_emission() * bm->get_emission_energy_multiplier();
+					DrawItem3D item;
+					item.xform = base_xform;
+					item.cam_dist_sq = dist_sq;
+					_extract_material(mi->get_active_material(s), item.mat, r_gx, item.xform, p_cam_xform);
+
+					// CPU skeletal skinning when MeshInstance3D is bound to a Skeleton3D
+					Skeleton3D *skel = Object::cast_to<Skeleton3D>(mi->get_node_or_null(mi->get_skeleton_path()));
+					bool did_skin = false;
+					if (skel && skel->get_bone_count() > 0 && mi->get_skin().is_valid()) {
+						Array arrays = mesh->surface_get_arrays(s);
+						if (arrays.size() > Mesh::ARRAY_WEIGHTS && arrays[Mesh::ARRAY_BONES].get_type() != Variant::NIL && arrays[Mesh::ARRAY_WEIGHTS].get_type() != Variant::NIL) {
+							PackedVector3Array verts = arrays[Mesh::ARRAY_VERTEX];
+							PackedVector3Array norms = arrays.size() > Mesh::ARRAY_NORMAL ? PackedVector3Array(arrays[Mesh::ARRAY_NORMAL]) : PackedVector3Array();
+							PackedVector2Array uvs = arrays.size() > Mesh::ARRAY_TEX_UV ? PackedVector2Array(arrays[Mesh::ARRAY_TEX_UV]) : PackedVector2Array();
+							PackedInt32Array indices = arrays.size() > Mesh::ARRAY_INDEX ? PackedInt32Array(arrays[Mesh::ARRAY_INDEX]) : PackedInt32Array();
+							PackedInt32Array bones = arrays[Mesh::ARRAY_BONES];
+							PackedFloat32Array weights = arrays[Mesh::ARRAY_WEIGHTS];
+							Ref<Skin> skin = mi->get_skin();
+							int bcount = MIN(skel->get_bone_count(), skin->get_bind_count());
+							Vector<Transform3D> bone_xforms;
+							bone_xforms.resize(bcount);
+							for (int bi = 0; bi < bcount; bi++) {
+								bone_xforms.write[bi] = skel->get_bone_global_pose(bi) * skin->get_bind_pose(bi);
+							}
+							int infl = (verts.size() > 0 && bones.size() == verts.size() * 8) ? 8 : 4;
+							auto skin_vert = [&](int idx) {
+								Vector3 p = verts[idx];
+								Vector3 n = idx < norms.size() ? norms[idx] : Vector3(0, 1, 0);
+								Vector3 sp(0, 0, 0), sn(0, 0, 0);
+								float wsum = 0.0f;
+								int base = idx * infl;
+								for (int k = 0; k < MIN(infl, 4); k++) {
+									if (base + k >= bones.size() || base + k >= weights.size()) break;
+									float w = weights[base + k];
+									int b = bones[base + k];
+									if (w > 0.001f && b >= 0 && b < bcount) {
+										sp += bone_xforms[b].xform(p) * w;
+										sn += bone_xforms[b].basis.xform(n) * w;
+										wsum += w;
+									}
+								}
+								GXRendererWii::Vertex3D v;
+								v.position = wsum > 0.001f ? sp : p;
+								v.normal = (wsum > 0.001f && sn.length_squared() > 0.0001f) ? sn.normalized() : n;
+								v.uv = idx < uvs.size() ? uvs[idx] : Vector2(0, 0);
+								v.color = Color(1, 1, 1, 1);
+								item.owned_verts.push_back(v);
+							};
+							if (!indices.is_empty()) {
+								int max_i = MIN((int)indices.size(), 15000);
+								item.owned_verts.reserve(max_i);
+								for (int i = 0; i + 2 < max_i; i += 3) {
+									int i0 = indices[i], i1 = indices[i + 1], i2 = indices[i + 2];
+									if (i0 >= 0 && i0 < verts.size() && i1 >= 0 && i1 < verts.size() && i2 >= 0 && i2 < verts.size()) {
+										skin_vert(i0); skin_vert(i1); skin_vert(i2);
+									}
+								}
+							}
+							if (!item.owned_verts.is_empty()) {
+								did_skin = true;
+							}
 						}
-						mat_state.metallic = bm->get_metallic();
-						mat_state.roughness = bm->get_roughness();
-						mat_state.unshaded = (bm->get_shading_mode() == BaseMaterial3D::SHADING_MODE_UNSHADED);
-						mat_state.transparent = (bm->get_transparency() != BaseMaterial3D::TRANSPARENCY_DISABLED) || (mat_state.albedo.a < 0.99f);
-						mat_state.cull_mode = (int)bm->get_cull_mode();
-						mat_state.texture_key = _ensure_gx_texture(bm->get_texture(BaseMaterial3D::TEXTURE_ALBEDO), r_gx);
 					}
-					r_gx.draw_mesh_3d(xform, *tris, mat_state);
+
+					if (!did_skin) {
+						item.verts_ptr = tris;
+					}
+					push_item(item);
 				}
 			}
 		}
@@ -256,19 +546,18 @@ static void _render_live_3d(Node *p_node, GXRendererWii &r_gx) {
 				for (int s = 0; s < scount; s++) {
 					const Vector<GXRendererWii::Vertex3D> *tris = _get_surface_tris(mesh, s);
 					if (!tris || tris->is_empty()) continue;
-					GXRendererWii::MaterialState mat_state;
 					Ref<Material> mat = mmi->get_material_override();
 					if (mat.is_null()) mat = mesh->surface_get_material(s);
-					if (BaseMaterial3D *bm = Object::cast_to<BaseMaterial3D>(mat.ptr())) {
-						mat_state.albedo = bm->get_albedo();
-						mat_state.texture_key = _ensure_gx_texture(bm->get_texture(BaseMaterial3D::TEXTURE_ALBEDO), r_gx);
-					}
 					for (int idx = 0; idx < icount; idx++) {
-						GXRendererWii::MaterialState inst_mat = mat_state;
+						DrawItem3D item;
+						item.xform = base_xform * mm->get_instance_transform(idx);
+						item.cam_dist_sq = item.xform.origin.distance_squared_to(p_cam_xform.origin);
+						item.verts_ptr = tris;
+						_extract_material(mat, item.mat, r_gx, item.xform, p_cam_xform);
 						if (mm->is_using_colors()) {
-							inst_mat.albedo = inst_mat.albedo * mm->get_instance_color(idx);
+							item.mat.albedo = item.mat.albedo * mm->get_instance_color(idx);
 						}
-						r_gx.draw_mesh_3d(base_xform * mm->get_instance_transform(idx), *tris, inst_mat);
+						push_item(item);
 					}
 				}
 			}
@@ -277,23 +566,23 @@ static void _render_live_3d(Node *p_node, GXRendererWii &r_gx) {
 		if (sp3->is_visible_in_tree() && sp3->get_texture().is_valid()) {
 			Ref<Texture2D> tex = sp3->get_texture();
 			Vector2 tsz = tex->get_size() * sp3->get_pixel_size();
-			float hw = tsz.x * 0.5f;
-			float hh = tsz.y * 0.5f;
-			Vector<GXRendererWii::Vertex3D> quad;
-			quad.resize(6);
+			float hw = tsz.x * 0.5f, hh = tsz.y * 0.5f;
+			DrawItem3D item;
+			item.xform = sp3->get_global_transform();
+			item.cam_dist_sq = item.xform.origin.distance_squared_to(p_cam_xform.origin);
+			item.owned_verts.resize(6);
 			GXRendererWii::Vertex3D v0{ Vector3(-hw, hh, 0), Vector3(0, 0, 1), Vector2(0, 0), Color(1, 1, 1, 1) };
 			GXRendererWii::Vertex3D v1{ Vector3(hw, hh, 0), Vector3(0, 0, 1), Vector2(1, 0), Color(1, 1, 1, 1) };
 			GXRendererWii::Vertex3D v2{ Vector3(hw, -hh, 0), Vector3(0, 0, 1), Vector2(1, 1), Color(1, 1, 1, 1) };
 			GXRendererWii::Vertex3D v3{ Vector3(-hw, -hh, 0), Vector3(0, 0, 1), Vector2(0, 1), Color(1, 1, 1, 1) };
-			quad.write[0] = v0; quad.write[1] = v1; quad.write[2] = v2;
-			quad.write[3] = v0; quad.write[4] = v2; quad.write[5] = v3;
-			GXRendererWii::MaterialState mat_state;
-			mat_state.albedo = sp3->get_modulate();
-			mat_state.unshaded = true;
-			mat_state.transparent = true;
-			mat_state.cull_mode = 2; // CULL_DISABLED
-			mat_state.texture_key = _ensure_gx_texture(tex, r_gx);
-			r_gx.draw_mesh_3d(sp3->get_global_transform(), quad, mat_state);
+			item.owned_verts.write[0] = v0; item.owned_verts.write[1] = v1; item.owned_verts.write[2] = v2;
+			item.owned_verts.write[3] = v0; item.owned_verts.write[4] = v2; item.owned_verts.write[5] = v3;
+			item.mat.albedo = sp3->get_modulate();
+			item.mat.unshaded = true;
+			item.mat.transparent = true;
+			item.mat.cull_mode = 2;
+			item.mat.texture_key = _ensure_gx_texture(tex, r_gx);
+			push_item(item);
 		}
 	} else if (CPUParticles3D *cp3 = Object::cast_to<CPUParticles3D>(p_node)) {
 		if (cp3->is_visible_in_tree() && cp3->is_emitting()) {
@@ -314,23 +603,27 @@ static void _render_live_3d(Node *p_node, GXRendererWii &r_gx) {
 			GXRendererWii::Vertex3D v3{ Vector3(-scl, -scl, 0), Vector3(0, 0, 1), Vector2(0, 1), Color(1, 1, 1, 1) };
 			quad.write[0] = v0; quad.write[1] = v1; quad.write[2] = v2;
 			quad.write[3] = v0; quad.write[4] = v2; quad.write[5] = v3;
-			GXRendererWii::MaterialState mat_state;
-			mat_state.unshaded = true;
-			mat_state.transparent = true;
-			mat_state.cull_mode = 2;
 			for (int i = 0; i < amount; i++) {
 				float phase = Math::fmod(t_now + (float)i * (life / (float)amount), life);
 				float ang = (float)i * 2.39996f;
 				Vector3 spread(Math::cos(ang) * 0.35f, 0.2f, Math::sin(ang) * 0.35f);
 				Vector3 v0_dir = (dir + spread).normalized() * vel;
 				Vector3 pos = v0_dir * phase + 0.5f * grav * phase * phase;
-				mat_state.albedo = Color(pcol.r, pcol.g, pcol.b, pcol.a * (1.0f - phase / life));
-				r_gx.draw_mesh_3d(Transform3D(Basis(), base.xform(pos)), quad, mat_state);
+				DrawItem3D item;
+				item.xform = Transform3D(p_cam_xform.basis.orthonormalized(), base.xform(pos));
+				item.cam_dist_sq = item.xform.origin.distance_squared_to(p_cam_xform.origin);
+				item.owned_verts = quad;
+				item.mat.unshaded = true;
+				item.mat.transparent = true;
+				item.mat.cull_mode = 2;
+				item.mat.albedo = Color(pcol.r, pcol.g, pcol.b, pcol.a * (1.0f - phase / life));
+				push_item(item);
 			}
 		}
 	}
+
 	for (int i = 0; i < p_node->get_child_count(); i++) {
-		_render_live_3d(p_node->get_child(i), r_gx);
+		_collect_3d_items(p_node->get_child(i), r_gx, p_cam_xform, r_opaque, r_transp);
 	}
 }
 
@@ -346,7 +639,6 @@ static void _draw_real_font_text(GXRendererWii &r_gx, const Ref<Font> &p_font, i
 			Vector2i fsz(MAX(8, p_font_size), 0);
 			uint64_t base_tkey = 0xF000000000000000ULL ^ ((uint64_t)frid.get_id() << 16) ^ ((uint64_t)fsz.x << 4);
 			if (!r_gx.has_texture(base_tkey)) {
-				// pre-warm ascii 32..126 once so the font atlas doesn't miss glyphs later
 				for (char32_t ch = 32; ch <= 126; ch++) {
 					int32_t g = ts->font_get_glyph_index(frid, fsz.x, ch, 0);
 					ts->font_get_glyph_texture_idx(frid, fsz, g);
@@ -400,20 +692,38 @@ static Rect2 _ctrl_screen_rect(Control *p_ctrl) {
 	return Rect2(pos, sz);
 }
 
-static void _render_live_2d(Node *p_node, GXRendererWii &r_gx, bool p_ir_valid, const Vector2 &p_ir_pos, bool p_a_just_pressed) {
+static void _draw_stylebox_or_default(GXRendererWii &r_gx, Control *p_ctrl, const StringName &p_sb_name, const Rect2 &p_rect, const Color &p_default_bg, const Color &p_default_border, bool p_draw_border) {
+	Color bg = p_default_bg;
+	Color border = p_default_border;
+	float bw = p_draw_border ? 1.5f : 0.0f;
+	Ref<StyleBox> sb = p_ctrl->get_theme_stylebox(p_sb_name);
+	if (StyleBoxFlat *sbf = Object::cast_to<StyleBoxFlat>(sb.ptr())) {
+		bg = sbf->get_bg_color();
+		int max_bw = MAX(MAX(sbf->get_border_width(SIDE_LEFT), sbf->get_border_width(SIDE_RIGHT)), MAX(sbf->get_border_width(SIDE_TOP), sbf->get_border_width(SIDE_BOTTOM)));
+		if (max_bw > 0) {
+			border = sbf->get_border_color();
+			bw = (float)max_bw;
+		}
+	}
+	r_gx.draw_rect_2d(p_rect, bg * p_ctrl->get_modulate());
+	if (bw > 0.0f) {
+		r_gx.draw_rect_outline_2d(p_rect, border * p_ctrl->get_modulate(), bw);
+	}
+}
+
+static void _render_live_2d(Node *p_node, GXRendererWii &r_gx, bool p_ir_valid, const Vector2 &p_ir_pos, bool p_a_just_pressed, bool p_osk_active) {
 	if (!p_node) return;
 	if (ColorRect *cr = Object::cast_to<ColorRect>(p_node)) {
 		if (cr->is_visible_in_tree()) {
-			r_gx.draw_rect_2d(cr->get_global_rect(), cr->get_color() * cr->get_modulate());
+			r_gx.draw_rect_2d(_ctrl_screen_rect(cr), cr->get_color() * cr->get_modulate());
 		}
 	} else if (TextureRect *tr = Object::cast_to<TextureRect>(p_node)) {
 		if (tr->is_visible_in_tree()) {
 			uint64_t tkey = _ensure_gx_texture(tr->get_texture(), r_gx);
-			r_gx.draw_textured_rect_2d(tr->get_global_rect(), tkey, Rect2(0, 0, 1, 1), tr->get_modulate());
+			r_gx.draw_textured_rect_2d(_ctrl_screen_rect(tr), tkey, Rect2(0, 0, 1, 1), tr->get_modulate());
 		}
 	} else if (Sprite2D *sp = Object::cast_to<Sprite2D>(p_node)) {
 		if (sp->is_visible_in_tree()) {
-			// skip fullscreen desktop GLSL screen-texture quads (Wii GX can't run GLSL)
 			Ref<ShaderMaterial> sm = sp->get_material();
 			bool is_screen_shader = sm.is_valid() && sm->get_shader().is_valid() && sm->get_shader()->get_code().contains("hint_screen_texture");
 			if (!is_screen_shader) {
@@ -469,8 +779,8 @@ static void _render_live_2d(Node *p_node, GXRendererWii &r_gx, bool p_ir_valid, 
 		}
 	} else if (CheckBox *cb = Object::cast_to<CheckBox>(p_node)) {
 		if (cb->is_visible_in_tree()) {
-			Rect2 rect = cb->get_global_rect();
-			bool hovered = p_ir_valid && rect.has_point(p_ir_pos);
+			Rect2 rect = _ctrl_screen_rect(cb);
+			bool hovered = !p_osk_active && p_ir_valid && rect.has_point(p_ir_pos);
 			Rect2 box(rect.position + Vector2(2, (rect.size.y - 18.0f) * 0.5f), Vector2(18, 18));
 			r_gx.draw_rect_2d(box, hovered ? Color(0.28f, 0.48f, 0.78f, 1.0f) : Color(0.20f, 0.23f, 0.30f, 1.0f));
 			if (cb->is_pressed()) {
@@ -483,13 +793,13 @@ static void _render_live_2d(Node *p_node, GXRendererWii &r_gx, bool p_ir_valid, 
 		}
 	} else if (Slider *sl = Object::cast_to<Slider>(p_node)) {
 		if (sl->is_visible_in_tree()) {
-			Rect2 rect = sl->get_global_rect();
+			Rect2 rect = _ctrl_screen_rect(sl);
 			double span = sl->get_max() - sl->get_min();
 			float ratio = span > 0.0001 ? CLAMP((float)((sl->get_value() - sl->get_min()) / span), 0.0f, 1.0f) : 0.0f;
 			r_gx.draw_rect_2d(Rect2(rect.position.x, rect.position.y + rect.size.y * 0.35f, rect.size.x, rect.size.y * 0.3f), Color(0.18f, 0.20f, 0.26f, 0.95f));
 			r_gx.draw_rect_2d(Rect2(rect.position.x, rect.position.y + rect.size.y * 0.35f, rect.size.x * ratio, rect.size.y * 0.3f), Color(0.25f, 0.68f, 0.96f, 1.0f));
 			r_gx.draw_rect_2d(Rect2(rect.position.x + rect.size.x * ratio - 6.0f, rect.position.y, 12.0f, rect.size.y), Color(0.95f, 0.97f, 1.0f, 1.0f));
-			if (p_ir_valid && rect.has_point(p_ir_pos) && WiiMote::get_singleton() && WiiMote::get_singleton()->is_button_pressed(0, WiiMote::BUTTON_A)) {
+			if (!p_osk_active && p_ir_valid && rect.has_point(p_ir_pos) && WiiMote::get_singleton() && WiiMote::get_singleton()->is_button_pressed(0, WiiMote::BUTTON_A)) {
 				float new_ratio = CLAMP((p_ir_pos.x - rect.position.x) / MAX(1.0f, rect.size.x), 0.0f, 1.0f);
 				sl->set_value(sl->get_min() + span * new_ratio);
 			}
@@ -497,25 +807,70 @@ static void _render_live_2d(Node *p_node, GXRendererWii &r_gx, bool p_ir_valid, 
 	} else if (LineEdit *le = Object::cast_to<LineEdit>(p_node)) {
 		if (le->is_visible_in_tree()) {
 			Rect2 rect = _ctrl_screen_rect(le);
-			r_gx.draw_rect_2d(rect, Color(0.10f, 0.12f, 0.16f, 0.95f) * le->get_modulate());
-			String txt = le->get_text().is_empty() ? le->get_placeholder() : le->get_text();
-			Color tc = le->get_text().is_empty() ? Color(0.55f, 0.58f, 0.65f, 1.0f) : Color(1, 1, 1, 1);
-			_draw_real_font_text(r_gx, le->get_theme_font(SNAME("font")), le->get_theme_font_size(SNAME("font_size")), rect.position + Vector2(6, MAX(4.0f, (rect.size.y - 16.0f) * 0.5f)), txt, tc * le->get_modulate());
+			bool focused = (g_osk_target_id == le->get_instance_id()) || le->has_focus();
+			bool hovered = !p_osk_active && p_ir_valid && rect.has_point(p_ir_pos);
+			Color def_border = focused ? Color(0.32f, 0.72f, 1.0f, 1.0f) : (hovered ? Color(0.55f, 0.62f, 0.75f, 1.0f) : Color(0.28f, 0.32f, 0.40f, 0.95f));
+			_draw_stylebox_or_default(r_gx, le, focused ? SNAME("focus") : SNAME("normal"), rect, Color(0.10f, 0.12f, 0.16f, 0.95f), def_border, true);
+			String raw = le->get_text();
+			String disp = raw;
+			if (!raw.is_empty() && le->is_secret()) {
+				String sc = le->get_secret_character();
+				char32_t ch = sc.is_empty() ? '*' : sc[0];
+				disp = String::chr(ch).repeat(raw.length());
+			}
+			bool show_ph = disp.is_empty();
+			String txt = show_ph ? le->get_placeholder() : disp;
+			if (focused && ((OS::get_singleton()->get_ticks_msec() / 500) % 2 == 0)) {
+				txt = (show_ph ? String("") : disp) + "|";
+				show_ph = false;
+			}
+			Color tc = show_ph ? Color(0.55f, 0.58f, 0.65f, 1.0f) : le->get_theme_color(SNAME("font_color"), SNAME("LineEdit"));
+			int fsz = MAX(10, le->get_theme_font_size(SNAME("font_size")));
+			_draw_real_font_text(r_gx, le->get_theme_font(SNAME("font")), fsz, rect.position + Vector2(6, MAX(4.0f, (rect.size.y - (float)fsz) * 0.5f)), txt, tc * le->get_modulate());
+			if (hovered && p_a_just_pressed && le->is_editable()) {
+				le->grab_focus();
+				g_osk_target_id = le->get_instance_id();
+				g_osk_is_multiline = false;
+			}
+		}
+	} else if (TextEdit *te = Object::cast_to<TextEdit>(p_node)) {
+		if (te->is_visible_in_tree()) {
+			Rect2 rect = _ctrl_screen_rect(te);
+			bool focused = (g_osk_target_id == te->get_instance_id()) || te->has_focus();
+			bool hovered = !p_osk_active && p_ir_valid && rect.has_point(p_ir_pos);
+			Color def_border = focused ? Color(0.32f, 0.72f, 1.0f, 1.0f) : (hovered ? Color(0.55f, 0.62f, 0.75f, 1.0f) : Color(0.28f, 0.32f, 0.40f, 0.95f));
+			_draw_stylebox_or_default(r_gx, te, focused ? SNAME("focus") : SNAME("normal"), rect, Color(0.09f, 0.11f, 0.15f, 0.95f), def_border, true);
+			String raw = te->get_text();
+			bool show_ph = raw.is_empty();
+			String txt = show_ph ? te->get_placeholder() : raw;
+			if (focused && ((OS::get_singleton()->get_ticks_msec() / 500) % 2 == 0)) {
+				txt = (show_ph ? String("") : raw) + "|";
+				show_ph = false;
+			}
+			Color tc = show_ph ? Color(0.55f, 0.58f, 0.65f, 1.0f) : te->get_theme_color(SNAME("font_color"), SNAME("TextEdit"));
+			int fsz = MAX(10, te->get_theme_font_size(SNAME("font_size")));
+			_draw_real_font_text(r_gx, te->get_theme_font(SNAME("font")), fsz, rect.position + Vector2(6, 6), txt, tc * te->get_modulate());
+			if (hovered && p_a_just_pressed && te->is_editable()) {
+				te->grab_focus();
+				g_osk_target_id = te->get_instance_id();
+				g_osk_is_multiline = true;
+			}
 		}
 	} else if (RichTextLabel *rtl = Object::cast_to<RichTextLabel>(p_node)) {
 		if (rtl->is_visible_in_tree()) {
 			Rect2 rect = _ctrl_screen_rect(rtl);
-			_draw_real_font_text(r_gx, rtl->get_theme_font(SNAME("normal_font")), rtl->get_theme_font_size(SNAME("normal_font_size")), rect.position + Vector2(2, 2), rtl->get_parsed_text(), Color(1, 1, 1, 1) * rtl->get_modulate());
+			Color fc = rtl->get_theme_color(SNAME("default_color"), SNAME("RichTextLabel")) * rtl->get_modulate();
+			_draw_real_font_text(r_gx, rtl->get_theme_font(SNAME("normal_font")), rtl->get_theme_font_size(SNAME("normal_font_size")), rect.position + Vector2(2, 2), rtl->get_parsed_text(), fc);
 		}
 	} else if (NinePatchRect *np = Object::cast_to<NinePatchRect>(p_node)) {
 		if (np->is_visible_in_tree()) {
 			uint64_t tkey = _ensure_gx_texture(np->get_texture(), r_gx);
-			r_gx.draw_textured_rect_2d(np->get_global_rect(), tkey, Rect2(0, 0, 1, 1), np->get_modulate());
+			r_gx.draw_textured_rect_2d(_ctrl_screen_rect(np), tkey, Rect2(0, 0, 1, 1), np->get_modulate());
 		}
 	} else if (TextureButton *tbtn = Object::cast_to<TextureButton>(p_node)) {
 		if (tbtn->is_visible_in_tree()) {
-			Rect2 rect = tbtn->get_global_rect();
-			bool hovered = p_ir_valid && rect.has_point(p_ir_pos);
+			Rect2 rect = _ctrl_screen_rect(tbtn);
+			bool hovered = !p_osk_active && p_ir_valid && rect.has_point(p_ir_pos);
 			Ref<Texture2D> tex = hovered && tbtn->get_texture_hover().is_valid() ? tbtn->get_texture_hover() : tbtn->get_texture_normal();
 			uint64_t tkey = _ensure_gx_texture(tex, r_gx);
 			Color mod = hovered ? Color(1.1f, 1.1f, 1.1f, 1.0f) * tbtn->get_modulate() : tbtn->get_modulate();
@@ -530,7 +885,7 @@ static void _render_live_2d(Node *p_node, GXRendererWii &r_gx, bool p_ir_valid, 
 		}
 	} else if (TextureProgressBar *tpb = Object::cast_to<TextureProgressBar>(p_node)) {
 		if (tpb->is_visible_in_tree()) {
-			Rect2 rect = tpb->get_global_rect();
+			Rect2 rect = _ctrl_screen_rect(tpb);
 			uint64_t under_key = _ensure_gx_texture(tpb->get_under_texture(), r_gx);
 			if (under_key != 0) {
 				r_gx.draw_textured_rect_2d(rect, under_key, Rect2(0, 0, 1, 1), tpb->get_tint_under() * tpb->get_modulate());
@@ -579,10 +934,12 @@ static void _render_live_2d(Node *p_node, GXRendererWii &r_gx, bool p_ir_valid, 
 	} else if (Button *btn = Object::cast_to<Button>(p_node)) {
 		if (btn->is_visible_in_tree()) {
 			Rect2 rect = _ctrl_screen_rect(btn);
-			bool hovered = p_ir_valid && rect.has_point(p_ir_pos);
-			Color bg = hovered ? Color(0.24f, 0.44f, 0.72f, 0.95f) : Color(0.16f, 0.19f, 0.25f, 0.92f);
-			r_gx.draw_rect_2d(rect, bg * btn->get_modulate());
-			_draw_real_font_text(r_gx, btn->get_theme_font(SNAME("font")), btn->get_theme_font_size(SNAME("font_size")), rect.position + Vector2(8, MAX(4.0f, (rect.size.y - 16.0f) * 0.5f)), btn->get_text(), Color(1, 1, 1, 1) * btn->get_modulate());
+			bool hovered = !p_osk_active && p_ir_valid && rect.has_point(p_ir_pos);
+			Color def_bg = hovered ? Color(0.24f, 0.44f, 0.72f, 0.95f) : Color(0.16f, 0.19f, 0.25f, 0.92f);
+			_draw_stylebox_or_default(r_gx, btn, hovered ? SNAME("hover") : SNAME("normal"), rect, def_bg, Color(0.32f, 0.36f, 0.45f, 0.9f), true);
+			Color fc = btn->get_theme_color(SNAME("font_color"), SNAME("Button")) * btn->get_modulate();
+			int fsz = MAX(10, btn->get_theme_font_size(SNAME("font_size")));
+			_draw_real_font_text(r_gx, btn->get_theme_font(SNAME("font")), fsz, rect.position + Vector2(8, MAX(4.0f, (rect.size.y - (float)fsz) * 0.5f)), btn->get_text(), fc);
 			if (hovered && p_a_just_pressed && !btn->is_disabled()) {
 				btn->emit_signal("pressed");
 			}
@@ -597,19 +954,114 @@ static void _render_live_2d(Node *p_node, GXRendererWii &r_gx, bool p_ir_valid, 
 		}
 	} else if (ProgressBar *pb = Object::cast_to<ProgressBar>(p_node)) {
 		if (pb->is_visible_in_tree()) {
-			Rect2 rect = pb->get_global_rect();
-			r_gx.draw_rect_2d(rect, Color(0.12f, 0.14f, 0.18f, 0.9f));
+			Rect2 rect = _ctrl_screen_rect(pb);
+			_draw_stylebox_or_default(r_gx, pb, SNAME("background"), rect, Color(0.12f, 0.14f, 0.18f, 0.9f), Color(0.28f, 0.32f, 0.40f, 0.9f), true);
 			double span = pb->get_max() - pb->get_min();
 			float ratio = span > 0.0001 ? CLAMP((float)((pb->get_value() - pb->get_min()) / span), 0.0f, 1.0f) : 0.0f;
-			r_gx.draw_rect_2d(Rect2(rect.position, Vector2(rect.size.x * ratio, rect.size.y)), Color(0.22f, 0.68f, 0.96f, 1.0f) * pb->get_modulate());
+			_draw_stylebox_or_default(r_gx, pb, SNAME("fill"), Rect2(rect.position, Vector2(rect.size.x * ratio, rect.size.y)), Color(0.22f, 0.68f, 0.96f, 1.0f), Color(0, 0, 0, 0), false);
 		}
 	} else if (Panel *pnl = Object::cast_to<Panel>(p_node)) {
 		if (pnl->is_visible_in_tree()) {
-			r_gx.draw_rect_2d(pnl->get_global_rect(), Color(0.16f, 0.18f, 0.22f, 0.85f) * pnl->get_modulate());
+			_draw_stylebox_or_default(r_gx, pnl, SNAME("panel"), _ctrl_screen_rect(pnl), Color(0.16f, 0.18f, 0.22f, 0.85f), Color(0.30f, 0.34f, 0.42f, 0.85f), false);
 		}
 	}
 	for (int i = 0; i < p_node->get_child_count(); i++) {
-		_render_live_2d(p_node->get_child(i), r_gx, p_ir_valid, p_ir_pos, p_a_just_pressed);
+		_render_live_2d(p_node->get_child(i), r_gx, p_ir_valid, p_ir_pos, p_a_just_pressed, p_osk_active);
+	}
+}
+
+static void _render_wii_osk(GXRendererWii &r_gx, bool p_ir_valid, const Vector2 &p_ir_pos, bool p_a_just_pressed, bool p_b_just_pressed) {
+	if (g_osk_target_id.is_null()) {
+		return;
+	}
+	Object *obj = ObjectDB::get_instance(g_osk_target_id);
+	LineEdit *le = Object::cast_to<LineEdit>(obj);
+	TextEdit *te = Object::cast_to<TextEdit>(obj);
+	if (!le && !te) {
+		g_osk_target_id = ObjectID();
+		return;
+	}
+
+	auto get_str = [&]() -> String { return le ? le->get_text() : te->get_text(); };
+	auto set_str = [&](const String &s) {
+		if (le) {
+			le->set_text(s);
+			le->emit_signal("text_changed", s);
+		} else {
+			te->set_text(s);
+			te->emit_signal("text_changed");
+		}
+	};
+
+	if (p_b_just_pressed) {
+		String s = get_str();
+		if (!s.is_empty()) {
+			set_str(s.substr(0, s.length() - 1));
+		}
+	}
+
+	Rect2 panel(40, 276, 560, 194);
+	r_gx.draw_rect_2d(panel, Color(0.06f, 0.08f, 0.13f, 0.94f));
+	r_gx.draw_rect_outline_2d(panel, Color(0.30f, 0.65f, 0.95f, 0.95f), 2.0f);
+
+	static const char *rows[4] = {
+		"1234567890",
+		"QWERTYUIOP",
+		"ASDFGHJKL.",
+		"ZXCVBNM,-!"
+	};
+
+	for (int r = 0; r < 4; r++) {
+		const char *row = rows[r];
+		float y = 286.0f + r * 36.0f;
+		for (int c = 0; c < 10; c++) {
+			Rect2 kr(52.0f + c * 54.0f, y, 48.0f, 30.0f);
+			bool hov = p_ir_valid && kr.has_point(p_ir_pos);
+			r_gx.draw_rect_2d(kr, hov ? Color(0.24f, 0.54f, 0.88f, 0.98f) : Color(0.15f, 0.18f, 0.26f, 0.95f));
+			char ch = row[c];
+			if (!g_osk_shift && ch >= 'A' && ch <= 'Z') {
+				ch = ch - 'A' + 'a';
+			}
+			r_gx.draw_text_2d(kr.position + Vector2(18, 8), String::chr(ch), 2.0f, Color(1, 1, 1, 1));
+			if (hov && p_a_just_pressed) {
+				set_str(get_str() + String::chr(ch));
+			}
+		}
+	}
+
+	// Bottom action row: SHIFT | SPACE | DEL | ENTER | DONE
+	struct ActKey { Rect2 r; const char *lbl; int id; };
+	ActKey acts[5] = {
+		{ Rect2(52, 430, 86, 30), g_osk_shift ? "CAPS*" : "CAPS", 0 },
+		{ Rect2(146, 430, 170, 30), "SPACE", 1 },
+		{ Rect2(324, 430, 80, 30), "DEL", 2 },
+		{ Rect2(412, 430, 86, 30), g_osk_is_multiline ? "NEWLN" : "ENTER", 3 },
+		{ Rect2(506, 430, 82, 30), "DONE", 4 },
+	};
+	for (int i = 0; i < 5; i++) {
+		bool hov = p_ir_valid && acts[i].r.has_point(p_ir_pos);
+		Color bg = (i == 4) ? (hov ? Color(0.20f, 0.72f, 0.42f, 1.0f) : Color(0.14f, 0.48f, 0.30f, 0.95f)) : (hov ? Color(0.24f, 0.54f, 0.88f, 0.98f) : Color(0.18f, 0.22f, 0.30f, 0.95f));
+		r_gx.draw_rect_2d(acts[i].r, bg);
+		r_gx.draw_text_2d(acts[i].r.position + Vector2(10, 9), acts[i].lbl, 1.6f, Color(1, 1, 1, 1));
+		if (hov && p_a_just_pressed) {
+			if (acts[i].id == 0) {
+				g_osk_shift = !g_osk_shift;
+			} else if (acts[i].id == 1) {
+				set_str(get_str() + " ");
+			} else if (acts[i].id == 2) {
+				String s = get_str();
+				if (!s.is_empty()) set_str(s.substr(0, s.length() - 1));
+			} else if (acts[i].id == 3) {
+				if (g_osk_is_multiline) {
+					set_str(get_str() + "\n");
+				} else if (le) {
+					le->emit_signal("text_submitted", le->get_text());
+					g_osk_target_id = ObjectID();
+				}
+			} else if (acts[i].id == 4) {
+				g_osk_target_id = ObjectID();
+			}
+		}
 	}
 }
 
@@ -645,18 +1097,57 @@ Vector<DisplayServerEnums::WindowID> DisplayServerWii::get_window_list() const {
 }
 
 void DisplayServerWii::process_events() {
-	if (WiiMote::get_singleton()) {
-		WiiMote::get_singleton()->poll();
-	}
+	// WiiMote::poll() is called once per frame in OS_Wii::run(); don't double-poll WPAD_ScanPads() here.
 }
 
 void DisplayServerWii::swap_buffers() {
+	static bool s_cfg_applied = false;
+	if (!s_cfg_applied && WiiMote::get_singleton()) {
+		s_cfg_applied = true;
+		String cfg_text;
+		if (g_embedded_cfg_ptr && g_embedded_cfg_len > 0) {
+			cfg_text = String::utf8(g_embedded_cfg_ptr, (int)g_embedded_cfg_len);
+		} else {
+			const char *cfg_paths[] = { "res://wii_config.ini", "wii_config.ini", "sd:/apps/wiidot/wii_config.ini" };
+			for (int i = 0; i < 3; i++) {
+				Ref<FileAccess> f = FileAccess::open(cfg_paths[i], FileAccess::READ);
+				if (f.is_valid()) {
+					cfg_text = f->get_as_text();
+					break;
+				}
+			}
+		}
+		if (!cfg_text.is_empty()) {
+			Vector<String> lines = cfg_text.split("\n");
+			for (int i = 0; i < lines.size(); i++) {
+				String line = lines[i].strip_edges();
+				int eq = line.find("=");
+				if (eq > 0) {
+					String k = line.substr(0, eq).strip_edges();
+					String v = line.substr(eq + 1).strip_edges();
+					if (k == "enable_ir_pointer") {
+						WiiMote::get_singleton()->set_ir_cursor_visible(v == "true" || v == "1");
+					} else if (k == "widescreen_16_9") {
+						WiiMote::get_singleton()->set_widescreen(v == "true" || v == "1");
+					} else if (k == "quality_preset") {
+						gx_renderer.set_quality_preset((GXRendererWii::QualityPreset)CLAMP(v.to_int(), 0, 2));
+					}
+				}
+			}
+		}
+	}
+
 	SceneTree *tree = SceneTree::get_singleton();
 	if (tree && tree->get_root()) {
 		Window *root = tree->get_root();
 
 		Vector<GXRendererWii::LightInfo> lights;
-		_collect_lights_and_env(root, lights, gx_renderer);
+		bool found_env = false;
+		_collect_lights_and_env(root, lights, gx_renderer, found_env);
+		if (!found_env) {
+			GXRendererWii::SkyState no_sky;
+			gx_renderer.set_sky(no_sky);
+		}
 		gx_renderer.set_lights(lights);
 
 		Camera3D *cam = root->get_camera_3d();
@@ -664,9 +1155,39 @@ void DisplayServerWii::swap_buffers() {
 		float fov = cam ? cam->get_fov() : 75.0f;
 		float near_p = cam ? cam->get_near() : 0.05f;
 		float far_p = cam ? cam->get_far() : 4000.0f;
+		bool is_ortho = cam && (cam->get_projection() == Camera3D::PROJECTION_ORTHOGONAL);
+		float ortho_sz = cam ? cam->get_size() : 10.0f;
+		bool keep_w = cam && (cam->get_keep_aspect_mode() == Camera3D::KEEP_WIDTH);
 
-		gx_renderer.begin_3d(cam_xform, fov, near_p, far_p);
-		_render_live_3d(root, gx_renderer);
+		gx_renderer.begin_3d(cam_xform, fov, near_p, far_p, is_ortho, ortho_sz, keep_w);
+
+		// Godot 3-pass pipeline: 1) Opaque, 2) 3D Skybox, 3) Back-to-front Transparent
+		Vector<DrawItem3D> opaque_items;
+		Vector<DrawItem3D> transp_items;
+		_collect_3d_items(root, gx_renderer, cam_xform, opaque_items, transp_items);
+
+		for (int i = 0; i < opaque_items.size(); i++) {
+			const DrawItem3D &it = opaque_items[i];
+			gx_renderer.draw_mesh_3d(it.xform, it.verts_ptr ? *it.verts_ptr : it.owned_verts, it.mat);
+		}
+
+		gx_renderer.draw_skybox();
+
+		// Back-to-front sort for transparent objects
+		for (int i = 1; i < transp_items.size(); i++) {
+			DrawItem3D key = transp_items[i];
+			int j = i - 1;
+			while (j >= 0 && transp_items[j].cam_dist_sq < key.cam_dist_sq) {
+				transp_items.write[j + 1] = transp_items[j];
+				j--;
+			}
+			transp_items.write[j + 1] = key;
+		}
+		for (int i = 0; i < transp_items.size(); i++) {
+			const DrawItem3D &it = transp_items[i];
+			gx_renderer.draw_mesh_3d(it.xform, it.verts_ptr ? *it.verts_ptr : it.owned_verts, it.mat);
+		}
+
 		gx_renderer.end_3d();
 
 		gx_renderer.begin_2d();
@@ -674,7 +1195,12 @@ void DisplayServerWii::swap_buffers() {
 		bool ir_valid = wm && wm->is_ir_valid(0);
 		Vector2 ir_pos = ir_valid ? wm->get_smoothed_ir_position(0) : Vector2();
 		bool a_pressed = wm && wm->is_button_just_pressed(0, WiiMote::BUTTON_A);
-		_render_live_2d(root, gx_renderer, ir_valid, ir_pos, a_pressed);
+		bool b_pressed = wm && wm->is_button_just_pressed(0, WiiMote::BUTTON_B);
+		bool osk_active = g_osk_target_id.is_valid();
+		_render_live_2d(root, gx_renderer, ir_valid, ir_pos, a_pressed, osk_active);
+		if (osk_active) {
+			_render_wii_osk(gx_renderer, ir_valid, ir_pos, a_pressed, b_pressed);
+		}
 
 		if (wm && wm->is_debug_overlay_visible()) {
 			int fps = Engine::get_singleton() ? (int)Engine::get_singleton()->get_frames_per_second() : 0;
@@ -738,5 +1264,6 @@ DisplayServerWii::DisplayServerWii(const String &p_rendering_driver, DisplayServ
 
 DisplayServerWii::~DisplayServerWii() {
 	g_mesh_cache.clear();
+	g_failed_textures.clear();
 	gx_renderer.shutdown();
 }

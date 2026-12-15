@@ -538,18 +538,24 @@ void register_scene_types() {
 	GDREGISTER_VIRTUAL_CLASS(VideoStreamPlayback);
 	GDREGISTER_VIRTUAL_CLASS(VideoStream);
 
+#if !defined(ADVANCED_GUI_DISABLED) || defined(WII_ENABLED)
+	GDREGISTER_CLASS(PopupMenu);
+	GDREGISTER_CLASS(TextEdit);
+	GDREGISTER_CLASS(SyntaxHighlighter);
+	GDREGISTER_CLASS(RichTextLabel);
+	GDREGISTER_CLASS(RichTextEffect);
+	GDREGISTER_CLASS(CharFXTransform);
+#endif
+
 #ifndef ADVANCED_GUI_DISABLED
 	GDREGISTER_CLASS(AcceptDialog);
 	GDREGISTER_CLASS(ConfirmationDialog);
 
 	GDREGISTER_CLASS(FileDialog);
 
-	GDREGISTER_CLASS(PopupMenu);
 	GDREGISTER_CLASS(Tree);
 
-	GDREGISTER_CLASS(TextEdit);
 	GDREGISTER_CLASS(CodeEdit);
-	GDREGISTER_CLASS(SyntaxHighlighter);
 	GDREGISTER_CLASS(CodeHighlighter);
 
 	GDREGISTER_ABSTRACT_CLASS(TreeItem);
@@ -559,9 +565,6 @@ void register_scene_types() {
 	GDREGISTER_CLASS(SpinBox);
 	GDREGISTER_CLASS(ColorPicker);
 	GDREGISTER_CLASS(ColorPickerButton);
-	GDREGISTER_CLASS(RichTextLabel);
-	GDREGISTER_CLASS(RichTextEffect);
-	GDREGISTER_CLASS(CharFXTransform);
 
 	GDREGISTER_CLASS(SubViewportContainer);
 	GDREGISTER_CLASS(SplitContainer);

@@ -34,6 +34,7 @@
 #include "logo_png.gen.h"
 
 #include "core/config/project_settings.h"
+#include "core/io/compression.h"
 #include "core/io/dir_access.h"
 #include "core/io/file_access.h"
 #include "core/io/resource_loader.h"
@@ -514,15 +515,53 @@ static Error _inject_pck_into_dol_mem2(const String &p_dol_path, const String &p
 	uint32_t sec_addr = 0x92000000u; // Wii MEM2 upper region (20MB available for embedded game.pck)
 	uint32_t pck_len = (uint32_t)pck.size();
 
-	// Write "WPCK" magic + big-endian PCK length + PCK bytes
-	dol.push_back('W'); dol.push_back('P'); dol.push_back('C'); dol.push_back('K');
-	dol.push_back((uint8_t)((pck_len >> 24) & 0xFF));
-	dol.push_back((uint8_t)((pck_len >> 16) & 0xFF));
-	dol.push_back((uint8_t)((pck_len >> 8) & 0xFF));
-	dol.push_back((uint8_t)(pck_len & 0xFF));
-	int old_sz = dol.size();
-	dol.resize(old_sz + pck.size());
-	memcpy(dol.ptrw() + old_sz, pck.ptr(), pck.size());
+	// Use zero-copy WPCK in MEM2 so the Wii doesn't need a second RAM buffer to decompress game.pck
+	bool use_zip = false;
+	int cmp_sz = 0;
+	Vector<uint8_t> cmp;
+
+	if (use_zip) {
+		uint32_t c_len = (uint32_t)cmp_sz;
+		dol.push_back('W'); dol.push_back('P'); dol.push_back('K'); dol.push_back('Z');
+		dol.push_back((uint8_t)((pck_len >> 24) & 0xFF));
+		dol.push_back((uint8_t)((pck_len >> 16) & 0xFF));
+		dol.push_back((uint8_t)((pck_len >> 8) & 0xFF));
+		dol.push_back((uint8_t)(pck_len & 0xFF));
+		dol.push_back((uint8_t)((c_len >> 24) & 0xFF));
+		dol.push_back((uint8_t)((c_len >> 16) & 0xFF));
+		dol.push_back((uint8_t)((c_len >> 8) & 0xFF));
+		dol.push_back((uint8_t)(c_len & 0xFF));
+		int old_sz = dol.size();
+		dol.resize(old_sz + cmp_sz);
+		memcpy(dol.ptrw() + old_sz, cmp.ptr(), cmp_sz);
+	} else {
+		// Write "WPCK" magic + big-endian PCK length + PCK bytes
+		dol.push_back('W'); dol.push_back('P'); dol.push_back('C'); dol.push_back('K');
+		dol.push_back((uint8_t)((pck_len >> 24) & 0xFF));
+		dol.push_back((uint8_t)((pck_len >> 16) & 0xFF));
+		dol.push_back((uint8_t)((pck_len >> 8) & 0xFF));
+		dol.push_back((uint8_t)(pck_len & 0xFF));
+		int old_sz = dol.size();
+		dol.resize(old_sz + pck.size());
+		memcpy(dol.ptrw() + old_sz, pck.ptr(), pck.size());
+
+		// Append "WCFG" + big-endian length + wii_config.ini so standalone .dol exports honor all Wii settings
+		String cfg_path = p_pck_path.get_base_dir().path_join("wii_config.ini");
+		if (FileAccess::exists(cfg_path)) {
+			Vector<uint8_t> cfg_bytes = FileAccess::get_file_as_bytes(cfg_path);
+			if (!cfg_bytes.is_empty() && cfg_bytes.size() < 16384) {
+				uint32_t clen = (uint32_t)cfg_bytes.size();
+				dol.push_back('W'); dol.push_back('C'); dol.push_back('F'); dol.push_back('G');
+				dol.push_back((uint8_t)((clen >> 24) & 0xFF));
+				dol.push_back((uint8_t)((clen >> 16) & 0xFF));
+				dol.push_back((uint8_t)((clen >> 8) & 0xFF));
+				dol.push_back((uint8_t)(clen & 0xFF));
+				int c_old = dol.size();
+				dol.resize(c_old + cfg_bytes.size());
+				memcpy(dol.ptrw() + c_old, cfg_bytes.ptr(), cfg_bytes.size());
+			}
+		}
+	}
 	while (dol.size() & 31) {
 		dol.push_back(0);
 	}
@@ -571,7 +610,12 @@ Error EditorExportPlatformWii::export_project(const Ref<EditorExportPreset> &p_p
 		return err;
 	}
 
-	// 2. Pack the entire Godot project (scenes, GDScripts, resources) into game.pck
+	// 2. Write wii_config.ini and pack the Godot project into game.pck
+	Ref<FileAccess> cfg_f = FileAccess::open(base_dir.path_join("wii_config.ini"), FileAccess::WRITE);
+	if (cfg_f.is_valid()) {
+		cfg_f->store_string(_generate_wii_config_ini(p_preset));
+		cfg_f.unref();
+	}
 	String pck_path = base_dir.path_join("game.pck");
 	err = save_pack(p_preset, p_debug, pck_path);
 	if (err != OK) {
@@ -612,11 +656,7 @@ Error EditorExportPlatformWii::export_project(const Ref<EditorExportPreset> &p_p
 				TTR("packaging/embed_pck_in_dol is disabled. Copy game.pck alongside your .dol file on the Wii SD card."));
 	}
 
-	// 4. Write wii_config.ini and Homebrew Channel meta.xml
-	Ref<FileAccess> cfg_f = FileAccess::open(base_dir.path_join("wii_config.ini"), FileAccess::WRITE);
-	if (cfg_f.is_valid()) {
-		cfg_f->store_string(_generate_wii_config_ini(p_preset));
-	}
+	// 4. Write Homebrew Channel meta.xml
 	if (bool(p_preset->get("packaging/generate_meta_xml"))) {
 		Ref<FileAccess> meta_f = FileAccess::open(base_dir.path_join("meta.xml"), FileAccess::WRITE);
 		if (meta_f.is_valid()) {
