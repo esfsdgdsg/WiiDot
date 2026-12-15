@@ -12,7 +12,7 @@ WiiDot compiles the **Godot 4.9-dev** runtime and GDScript VM natively for the N
 
 ## Key Features
 
-- **Native PowerPC Execution:** Runs real GDScript, multiple scenes, and 2D/3D Godot Physics directly on Wii hardware or Dolphin—no C++ or legacy SDKs required.
+- **Native PowerPC Execution:** Runs real GDScript, multiple scenes, and 2D/3D Godot Physics directly on Wii hardware or Dolphin. No C++ or legacy SDKs required.
 - **Modern TEV (Wii GX) Renderer:** Supports lit 3D meshes, imported `.glb` models with auto-mipmapped textures, 2D sprites, triangulated `Polygon2D`, `CPUParticles2D/3D`, and FreeType `.ttf`/`.otf` fonts.
 - **WiiMote & GameCube API:** Dedicated `WiiMote` singleton (`Engine.get_singleton("WiiMote")`) for IR pointer, custom pointer textures, smoothing, motion, Nunchuk, Classic Controller, Rumble, GameCube controllers (Ports 0–3), and live FPS/MEM1/MEM2 Debug HUD plus built-in IR + `A` button support for Godot UI (`Button`, `CheckBox`, `Slider`).
 - **Built-In Wii Export Preset:** Export standalone `boot.dol` and Homebrew Channel `meta.xml` directly from **Project → Export → Nintendo Wii**, with automatic 24 MB memory warnings and SD card `game.pck` offloading.
@@ -42,7 +42,7 @@ Grab the latest **WiiDot Editor + Export Templates** `.zip` from the **Releases*
 
 ### Known Limits
 - **Memory Limits:** The compiled engine runtime runs in the Wii's **24 MB (`MEM1`)** pool, while embedded `game.pck` data is loaded into **64 MB (`MEM2`)**. For projects larger than **24 MB**, uncheck **Packaging → Embed Pck In Dol** (`packaging/embed_pck_in_dol`) to offload `game.pck` to the Wii SD card.
-- **Early Alpha:** Advanced Godot subsystems such as custom desktop GLSL screen shaders, skeletal animations, complex audio edge cases, and heavy 3D scenes—are still untested or limited on Wii hardware.
+- **Early Alpha:** Advanced Godot subsystems such as custom desktop GLSL screen shaders, skeletal animations, complex audio edge cases, and heavy 3D scenes are still untested or limited on Wii hardware.
 
 ---
 
