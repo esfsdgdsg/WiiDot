@@ -50,7 +50,7 @@ Download the latest **WiiDot Editor and Export Templates** `.zip` file from the 
 
 ### Restrictions
 - **Memory:** The WiiDot compiled engine executes within the **24 MB (`MEM1`)** memory area of the Nintendo Wii. Embedded game data (contained within `game.pck`) is loaded into the **64 MB (`MEM2`)** area. To free up space on the Nintendo Wii (for games exceeding **24 MB** in size), disable the option **Packaging → Embed Pck In Dol** (`packaging/embed_pck_in_dol`) to transfer `game.pck` to a Wii SD card for storage.
-- **Early Alpha:** More sophisticated Godot features including custom PC GLSL screen graphics, bone animation, and complex audio functionality — along with intensive 3D content — have yet to be fully tested and/or are restricted when running on Nintendo Wii devices.
+- **Early Alpha:** More complex Godot features including custom PC GLSL screen graphics, bone animation, and complex audio functionality — along with intensive 3D content — have yet to be fully tested and/or are restricted when running on Nintendo Wii devices.
 
 ---
 
