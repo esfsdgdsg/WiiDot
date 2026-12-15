@@ -13,7 +13,7 @@ WiiDot compiles the **Godot 4.9-dev** runtime and GDScript VM natively for the N
 ## Key Features
 
 - **Native PowerPC Execution:** Runs real GDScript, multiple scenes, and 2D/3D Godot Physics directly on Wii hardware or Dolphin—no C++ or legacy SDKs required.
-- **Modern TEV (Wii GX) Renderer:** Supports lit 3D meshes, imported `.glb` models with auto-mipmapped textures, 2D sprites, triangulated `Polygon2D`, `CPUParticles2D/3D`, and real FreeType `.ttf`/`.otf` fonts.
+- **Modern TEV (Wii GX) Renderer:** Supports lit 3D meshes, imported `.glb` models with auto-mipmapped textures, 2D sprites, triangulated `Polygon2D`, `CPUParticles2D/3D`, and FreeType `.ttf`/`.otf` fonts.
 - **WiiMote & GameCube API:** Dedicated `WiiMote` singleton (`Engine.get_singleton("WiiMote")`) for IR pointer, custom pointer textures, smoothing, motion, Nunchuk, Classic Controller, Rumble, GameCube controllers (Ports 0–3), and live FPS/MEM1/MEM2 Debug HUD—plus built-in IR + `A` button support for Godot UI (`Button`, `CheckBox`, `Slider`).
 - **Built-In Wii Export Preset:** Export standalone `boot.dol` and Homebrew Channel `meta.xml` directly from **Project → Export → Nintendo Wii**, with automatic 24 MB memory warnings and SD card `game.pck` offloading.
 
