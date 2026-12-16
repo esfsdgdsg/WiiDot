@@ -659,7 +659,10 @@ static void _collect_3d_items(Node *p_node, GXRendererWii &r_gx, const Transform
 						item.xform = xform;
 						item.cam_dist_sq = xform.origin.distance_squared_to(p_cam_xform.origin);
 						item.verts_ptr = tris;
-						Ref<Material> mat = mesh->surface_get_material(s);
+						Ref<Material> mat = csg->get_material_override();
+						if (mat.is_null()) {
+							mat = mesh->surface_get_material(s);
+						}
 						_extract_material(mat, item.mat, r_gx, xform, p_cam_xform);
 						push_item(item);
 					}
