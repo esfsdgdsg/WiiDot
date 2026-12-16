@@ -925,6 +925,7 @@ void GXRendererWii::draw_indexed_mesh_3d(const Transform3D &p_model_transform, c
 		GX_SetTevOp(GX_TEVSTAGE0, GX_PASSCLR);
 	}
 	_submit_indexed_verts(p_pos, p_norm, p_uvs, p_indices, p_mat);
+	GX_SetNumTexGens(1);
 #endif
 }
 
