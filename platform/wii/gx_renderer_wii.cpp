@@ -212,7 +212,7 @@ void GXRendererWii::_setup_gx_fog() {
 		GX_SetFog(GX_FOG_NONE, 0.0f, 1.0f, cam_near, cam_far, zero);
 		return;
 	}
-	Color fcol = _apply_tonemap_srgb(config.fog_color);
+	Color fcol = _apply_tonemap_srgb(config.fog_color.srgb_to_linear());
 	GXColor fc = {
 		(u8)(CLAMP(fcol.r, 0.0f, 1.0f) * 255.0f),
 		(u8)(CLAMP(fcol.g, 0.0f, 1.0f) * 255.0f),

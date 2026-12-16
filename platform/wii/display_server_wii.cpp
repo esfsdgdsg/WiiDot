@@ -393,7 +393,7 @@ static void _collect_lights_and_env(Node *p_node, Vector<GXRendererWii::LightInf
 
 	if (r_lights.size() < 4) {
 		if (DirectionalLight3D *dl = Object::cast_to<DirectionalLight3D>(p_node)) {
-			if (dl->is_visible_in_tree()) {
+			if (dl->is_visible_in_tree() && dl->get_layer_mask() != 0) {
 				GXRendererWii::LightInfo li;
 				li.type = GXRendererWii::LIGHT_DIRECTIONAL;
 				li.direction = -dl->get_global_transform().basis.get_column(2).normalized();
@@ -403,7 +403,7 @@ static void _collect_lights_and_env(Node *p_node, Vector<GXRendererWii::LightInf
 				r_lights.push_back(li);
 			}
 		} else if (SpotLight3D *sl = Object::cast_to<SpotLight3D>(p_node)) {
-			if (sl->is_visible_in_tree()) {
+			if (sl->is_visible_in_tree() && sl->get_layer_mask() != 0) {
 				GXRendererWii::LightInfo li;
 				li.type = GXRendererWii::LIGHT_SPOT;
 				li.position = sl->get_global_transform().origin;
