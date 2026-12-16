@@ -107,6 +107,11 @@ struct CachedSkinSurface {
 };
 static HashMap<uint64_t, CachedSkinSurface> g_skin_cache;
 static HashMap<uint64_t, Vector<int>> g_skin_bone_map;
+struct CachedCSGMesh {
+	Transform3D local_xf;
+	Ref<Mesh> mesh;
+};
+static HashMap<uint64_t, CachedCSGMesh> g_csg_cache;
 
 static const CachedSkinSurface *_get_skin_surface(const Ref<Mesh> &p_mesh, int p_surface) {
 	uint64_t cache_key = ((uint64_t)p_mesh->get_instance_id() << 8) | (uint64_t)(p_surface & 0xFF);
@@ -680,12 +685,23 @@ static void _collect_3d_items(Node *p_node, GXRendererWii &r_gx, const Transform
 #ifdef MODULE_CSG_ENABLED
 	} else if (CSGShape3D *csg = Object::cast_to<CSGShape3D>(p_node)) {
 		if (csg->is_visible_in_tree() && csg->is_root_shape()) {
-			Array meshes = csg->get_meshes();
-			if (meshes.size() >= 2) {
-				Transform3D local_xf = meshes[0];
-				Ref<Mesh> mesh = meshes[1];
+			uint64_t ckey = (uint64_t)csg->get_instance_id();
+			if (!g_csg_cache.has(ckey)) {
+				Array meshes = csg->get_meshes();
+				if (meshes.size() >= 2) {
+					CachedCSGMesh entry;
+					entry.local_xf = meshes[0];
+					entry.mesh = meshes[1];
+					if (entry.mesh.is_valid()) {
+						g_csg_cache[ckey] = entry;
+					}
+				}
+			}
+			if (g_csg_cache.has(ckey)) {
+				const CachedCSGMesh &ce = g_csg_cache[ckey];
+				Ref<Mesh> mesh = ce.mesh;
 				if (mesh.is_valid()) {
-					Transform3D xform = csg->get_global_transform() * local_xf;
+					Transform3D xform = csg->get_global_transform() * ce.local_xf;
 					int scount = mesh->get_surface_count();
 					for (int s = 0; s < scount; s++) {
 						const Vector<GXRendererWii::Vertex3D> *tris = _get_surface_tris(mesh, s);

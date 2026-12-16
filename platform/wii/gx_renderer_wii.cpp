@@ -757,8 +757,16 @@ void GXRendererWii::draw_skybox() {
 		return _apply_tonemap_srgb(c);
 	};
 
-	const int segs_u = 24;
-	const int segs_v = 12;
+	const int segs_u = 16;
+	const int segs_v = 8;
+	Color ring_col[segs_v + 1];
+	bool uniform_ring = (!has_sun && !is_pano);
+	if (uniform_ring) {
+		for (int j = 0; j <= segs_v; j++) {
+			float phi = ((float)j / (float)segs_v) * (float)Math::PI;
+			ring_col[j] = eval_sky_color(Vector3(Math::sin(phi), Math::cos(phi), 0.0f));
+		}
+	}
 	for (int j = 0; j < segs_v; j++) {
 		float v0 = (float)j / (float)segs_v;
 		float v1 = (float)(j + 1) / (float)segs_v;
@@ -775,14 +783,14 @@ void GXRendererWii::draw_skybox() {
 			float cz = -Math::cos(theta);
 
 			Vector3 d0(r0 * sx, y0, r0 * cz);
-			Color c0 = eval_sky_color(d0);
+			Color c0 = uniform_ring ? ring_col[j] : eval_sky_color(d0);
 			GX_Position3f32(d0.x * radius, d0.y * radius, d0.z * radius);
 			GX_Normal3f32(0.0f, 1.0f, 0.0f);
 			GX_Color4u8((u8)(c0.r * 255.0f), (u8)(c0.g * 255.0f), (u8)(c0.b * 255.0f), 255);
 			GX_TexCoord2f32(u, v0);
 
 			Vector3 d1(r1 * sx, y1, r1 * cz);
-			Color c1 = eval_sky_color(d1);
+			Color c1 = uniform_ring ? ring_col[j + 1] : eval_sky_color(d1);
 			GX_Position3f32(d1.x * radius, d1.y * radius, d1.z * radius);
 			GX_Normal3f32(0.0f, 1.0f, 0.0f);
 			GX_Color4u8((u8)(c1.r * 255.0f), (u8)(c1.g * 255.0f), (u8)(c1.b * 255.0f), 255);
