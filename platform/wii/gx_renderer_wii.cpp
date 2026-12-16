@@ -30,6 +30,10 @@
 
 #include "gx_renderer_wii.h"
 
+#ifdef WII_ENABLED
+#include <ogc/lwp_watchdog.h>
+#endif
+
 #include "platform_config.h"
 
 #include <cmath>
@@ -593,6 +597,8 @@ void GXRendererWii::begin_frame() {
 
 void GXRendererWii::end_frame() {
 #ifdef WII_ENABLED
+	static u64 last_frame_ticks = 0;
+	u64 now_ticks = gettime();
 	active_fb ^= 1;
 	GX_SetColorUpdate(GX_TRUE);
 	GX_SetZCompLoc(GX_TRUE);
@@ -602,7 +608,11 @@ void GXRendererWii::end_frame() {
 	GX_Flush();
 	VIDEO_SetNextFramebuffer(xfb[active_fb]);
 	VIDEO_Flush();
-	VIDEO_WaitVSync();
+	// Only wait for VSync when running near 60 FPS; avoids 60Hz divisor snapping (e.g. 24fps -> 15fps)
+	if (last_frame_ticks != 0 && ticks_to_millisecs(now_ticks - last_frame_ticks) < 15) {
+		VIDEO_WaitVSync();
+	}
+	last_frame_ticks = gettime();
 #endif
 }
 

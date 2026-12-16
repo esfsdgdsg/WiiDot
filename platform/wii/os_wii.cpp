@@ -310,7 +310,7 @@ void OS_Wii::run() {
 	main_loop->initialize();
 	if (Engine::get_singleton()) {
 		Engine::get_singleton()->set_physics_ticks_per_second(30);
-		Engine::get_singleton()->set_max_physics_steps_per_frame(2);
+		Engine::get_singleton()->set_max_physics_steps_per_frame(1);
 	}
 
 	while (!quit_requested) {

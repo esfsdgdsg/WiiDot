@@ -1520,14 +1520,17 @@ void DisplayServerWii::swap_buffers() {
 			root->set_size(screen_size);
 		}
 
-		Vector<GXRendererWii::LightInfo> lights;
-		bool found_env = false;
-		_collect_lights_and_env(root, lights, gx_renderer, found_env);
-		if (!found_env) {
-			GXRendererWii::SkyState no_sky;
-			gx_renderer.set_sky(no_sky);
+		static uint32_t env_frame_counter = 0;
+		if ((env_frame_counter++ & 3) == 0) {
+			Vector<GXRendererWii::LightInfo> lights;
+			bool found_env = false;
+			_collect_lights_and_env(root, lights, gx_renderer, found_env);
+			if (!found_env) {
+				GXRendererWii::SkyState no_sky;
+				gx_renderer.set_sky(no_sky);
+			}
+			gx_renderer.set_lights(lights);
 		}
-		gx_renderer.set_lights(lights);
 
 		Camera3D *cam = root->get_camera_3d();
 		if (!cam) {
