@@ -46,6 +46,7 @@
 #include <fat.h>
 #include <gccore.h>
 #include <ogc/lwp_watchdog.h>
+#include <sys/iosupport.h>
 #include <unistd.h>
 #include <wiiuse/wpad.h>
 
@@ -104,6 +105,16 @@ public:
 			return OK;
 		}
 		mem_mode = false;
+#ifdef WII_ENABLED
+		{
+			String fixed = fix_path(p_path);
+			CharString cs = fixed.utf8();
+			int dev = FindDevice(cs.get_data());
+			if (dev < 0 || !devoptab_list[dev] || !devoptab_list[dev]->open_r) {
+				return ERR_FILE_NOT_FOUND;
+			}
+		}
+#endif
 		return FileAccessUnix::open_internal(p_path, p_mode_flags);
 	}
 	virtual bool is_open() const override { return mem_mode ? true : FileAccessUnix::is_open(); }
@@ -202,7 +213,9 @@ void OS_Wii::initialize() {
 	g_os_wii_instance = this;
 #ifdef WII_ENABLED
 	ticks_start = ticks_to_microsecs(gettime());
-	fatInitDefault();
+	if (!g_embedded_pck_ptr) {
+		fatInitDefault();
+	}
 	SYS_SetResetCallback(_wii_reset_callback);
 	SYS_SetPowerCallback(_wii_power_callback);
 #endif
