@@ -657,7 +657,7 @@ void GXRendererWii::begin_3d(const Transform3D &p_camera_transform, float p_fov_
 	GX_SetNumChans(2);
 	// Split ambient into ground base (66%) + overhead hemisphere fill (44% on free light slot) for Godot-like shading
 	float base_amb_mul = (frame_lights.size() > 0 && frame_lights.size() < 4) ? 0.66f : 1.0f;
-	Color amb_f = _apply_tonemap_srgb(ambient_color * base_amb_mul);
+	Color amb_f = _apply_tonemap_srgb(ambient_color.srgb_to_linear() * base_amb_mul);
 	GXColor amb = {
 		(u8)(CLAMP(amb_f.r, 0.0f, 1.0f) * 255.0f),
 		(u8)(CLAMP(amb_f.g, 0.0f, 1.0f) * 255.0f),
@@ -968,10 +968,10 @@ void GXRendererWii::draw_indexed_mesh_3d(const Transform3D &p_model_transform, c
 	GX_SetZMode(GX_TRUE, GX_LEQUAL, p_mat.transparent ? GX_FALSE : GX_TRUE);
 	GX_SetBlendMode(GX_BM_NONE, GX_BL_ONE, GX_BL_ZERO, GX_LO_CLEAR);
 	GX_SetNumChans(1);
-	if (p_mat.unshaded || active_light_mask == 0) {
+	if (p_mat.unshaded) {
 		GX_SetChanCtrl(GX_COLOR0A0, GX_DISABLE, GX_SRC_REG, GX_SRC_VTX, GX_LIGHTNULL, GX_DF_NONE, GX_AF_NONE);
 	} else {
-		GX_SetChanCtrl(GX_COLOR0A0, GX_ENABLE, GX_SRC_REG, GX_SRC_VTX, active_light_mask, GX_DF_CLAMP, GX_AF_SPOT);
+		GX_SetChanCtrl(GX_COLOR0A0, GX_ENABLE, GX_SRC_REG, GX_SRC_VTX, active_light_mask, GX_DF_CLAMP, active_light_mask ? GX_AF_SPOT : GX_AF_NONE);
 	}
 	bool has_tex = (p_mat.texture_key != 0 && has_texture(p_mat.texture_key));
 	if (has_tex) {
