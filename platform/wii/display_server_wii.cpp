@@ -106,6 +106,7 @@ struct CachedSkinSurface {
 	bool valid = false;
 };
 static HashMap<uint64_t, CachedSkinSurface> g_skin_cache;
+static HashMap<uint64_t, Vector<int>> g_skin_bone_map;
 
 static const CachedSkinSurface *_get_skin_surface(const Ref<Mesh> &p_mesh, int p_surface) {
 	uint64_t cache_key = ((uint64_t)p_mesh->get_instance_id() << 8) | (uint64_t)(p_surface & 0xFF);
@@ -305,7 +306,7 @@ static void _collect_lights_and_env(Node *p_node, Vector<GXRendererWii::LightInf
 						sky.ground_horizon_color = psm->get_ground_horizon_color();
 						sky.ground_curve = psm->get_ground_curve();
 						sky.ground_energy = psm->get_ground_energy_multiplier();
-						sky.sun_angle_max_deg = psm->get_sun_angle_max();
+						sky.sun_angle_max_deg = MIN(psm->get_sun_angle_max(), 35.0f);
 						sky.sun_curve = psm->get_sun_curve();
 						sky.energy_multiplier = psm->get_energy_multiplier() * bg_e;
 						sky.texture_key = _ensure_gx_texture(psm->get_sky_cover(), r_gx);
@@ -549,15 +550,27 @@ static void _collect_3d_items(Node *p_node, GXRendererWii &r_gx, const Transform
 					bcount = skin->get_bind_count();
 					bone_xforms.resize(bcount);
 					int skel_bones = skel->get_bone_count();
-					for (int bi = 0; bi < bcount; bi++) {
-						int bone_idx = skin->get_bind_bone(bi);
-						if (bone_idx < 0) {
-							bone_idx = skel->find_bone(skin->get_bind_name(bi));
+					uint64_t bmap_key = ((uint64_t)skin->get_instance_id() ^ ((uint64_t)skel->get_instance_id() << 1));
+					if (!g_skin_bone_map.has(bmap_key) || g_skin_bone_map[bmap_key].size() != bcount) {
+						Vector<int> bmap;
+						bmap.resize(bcount);
+						for (int bi = 0; bi < bcount; bi++) {
+							int bone_idx = skin->get_bind_bone(bi);
+							if (bone_idx < 0) {
+								bone_idx = skel->find_bone(skin->get_bind_name(bi));
+							}
+							bmap.write[bi] = bone_idx;
 						}
+						g_skin_bone_map[bmap_key] = bmap;
+					}
+					const int *bmap_ptr = g_skin_bone_map[bmap_key].ptr();
+					Transform3D *bx_w = bone_xforms.ptrw();
+					for (int bi = 0; bi < bcount; bi++) {
+						int bone_idx = bmap_ptr[bi];
 						if (bone_idx >= 0 && bone_idx < skel_bones) {
-							bone_xforms.write[bi] = skel->get_bone_global_pose(bone_idx) * skin->get_bind_pose(bi);
+							bx_w[bi] = skel->get_bone_global_pose(bone_idx) * skin->get_bind_pose(bi);
 						} else {
-							bone_xforms.write[bi] = Transform3D();
+							bx_w[bi] = Transform3D();
 						}
 					}
 				}
@@ -1424,12 +1437,12 @@ void DisplayServerWii::swap_buffers() {
 			gx_renderer.begin_3d(cam_xform, fov, near_p, far_p, is_ortho, ortho_sz, keep_w);
 
 			// Godot 3-pass pipeline: 1) Opaque, 2) 3D Skybox, 3) Back-to-front Transparent
-			if (g_mesh_cache.size() > 96) {
+			if (g_mesh_cache.size() > 256) {
 				g_mesh_cache.clear();
-	g_skin_cache.clear();
 			}
 			if (g_skin_cache.size() > 64) {
 				g_skin_cache.clear();
+				g_skin_bone_map.clear();
 			}
 			if (g_roughness_cache.size() > 128) {
 				g_roughness_cache.clear();

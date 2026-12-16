@@ -801,25 +801,44 @@ void GXRendererWii::_submit_verts(const Vector<Vertex3D> &p_vertices, const Mate
 #ifdef WII_ENABLED
 	Color alb = _adjust_color(p_mat.albedo);
 	bool has_uv_xform = (p_mat.uv_scale != Vector2(1.0f, 1.0f) || p_mat.uv_offset != Vector2(0.0f, 0.0f));
+	u8 base_r = (u8)(CLAMP(alb.r, 0.0f, 1.0f) * 255.0f);
+	u8 base_g = (u8)(CLAMP(alb.g, 0.0f, 1.0f) * 255.0f);
+	u8 base_b = (u8)(CLAMP(alb.b, 0.0f, 1.0f) * 255.0f);
+	u8 base_a = (u8)(CLAMP(alb.a, 0.0f, 1.0f) * 255.0f);
 
 	const int max_batch = 12000;
 	int total = p_vertices.size();
+	const Vertex3D *vp = p_vertices.ptr();
 	for (int offset = 0; offset < total; offset += max_batch) {
 		int count = MIN(max_batch, total - offset);
 		GX_Begin(GX_TRIANGLES, GX_VTXFMT0, (u16)count);
-		for (int i = offset; i < offset + count; i++) {
-			const Vertex3D &v = p_vertices[i];
-			Color c = p_mat.use_vertex_color ? (v.color * alb) : alb;
-			float tu = has_uv_xform ? (v.uv.x * p_mat.uv_scale.x + p_mat.uv_offset.x) : v.uv.x;
-			float tv = has_uv_xform ? (v.uv.y * p_mat.uv_scale.y + p_mat.uv_offset.y) : v.uv.y;
-			GX_Position3f32(v.position.x, v.position.y, v.position.z);
-			GX_Normal3f32(v.normal.x, v.normal.y, v.normal.z);
-			GX_Color4u8(
-					(u8)(CLAMP(c.r, 0.0f, 1.0f) * 255.0f),
-					(u8)(CLAMP(c.g, 0.0f, 1.0f) * 255.0f),
-					(u8)(CLAMP(c.b, 0.0f, 1.0f) * 255.0f),
-					(u8)(CLAMP(c.a, 0.0f, 1.0f) * 255.0f));
-			GX_TexCoord2f32(tu, tv);
+		if (!p_mat.use_vertex_color && !has_uv_xform) {
+			for (int i = offset; i < offset + count; i++) {
+				const Vertex3D &v = vp[i];
+				GX_Position3f32(v.position.x, v.position.y, v.position.z);
+				GX_Normal3f32(v.normal.x, v.normal.y, v.normal.z);
+				GX_Color4u8(base_r, base_g, base_b, base_a);
+				GX_TexCoord2f32(v.uv.x, v.uv.y);
+			}
+		} else {
+			for (int i = offset; i < offset + count; i++) {
+				const Vertex3D &v = vp[i];
+				float tu = has_uv_xform ? (v.uv.x * p_mat.uv_scale.x + p_mat.uv_offset.x) : v.uv.x;
+				float tv = has_uv_xform ? (v.uv.y * p_mat.uv_scale.y + p_mat.uv_offset.y) : v.uv.y;
+				GX_Position3f32(v.position.x, v.position.y, v.position.z);
+				GX_Normal3f32(v.normal.x, v.normal.y, v.normal.z);
+				if (p_mat.use_vertex_color) {
+					Color c = v.color * alb;
+					GX_Color4u8(
+							(u8)(CLAMP(c.r, 0.0f, 1.0f) * 255.0f),
+							(u8)(CLAMP(c.g, 0.0f, 1.0f) * 255.0f),
+							(u8)(CLAMP(c.b, 0.0f, 1.0f) * 255.0f),
+							(u8)(CLAMP(c.a, 0.0f, 1.0f) * 255.0f));
+				} else {
+					GX_Color4u8(base_r, base_g, base_b, base_a);
+				}
+				GX_TexCoord2f32(tu, tv);
+			}
 		}
 		GX_End();
 		if (total > max_batch) {
