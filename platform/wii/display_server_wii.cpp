@@ -132,6 +132,26 @@ static const CachedSkinSurface *_get_skin_surface(const Ref<Mesh> &p_mesh, int p
 			}
 			surf.bones = arrays[Mesh::ARRAY_BONES];
 			surf.weights = arrays[Mesh::ARRAY_WEIGHTS];
+			// PC-exported .res/.pck meshes store uint16 bone indices in little-endian, so on big-endian Wii
+			// bone 1..66 reads as 256..16896 while bone 0 (Hips) reads as 0. Detect and byte-swap.
+			{
+				int bsz = surf.bones.size();
+				const int32_t *br = surf.bones.ptr();
+				bool needs_swap = false;
+				for (int bi = 0; bi < bsz; bi++) {
+					if (br[bi] >= 256) {
+						needs_swap = true;
+						break;
+					}
+				}
+				if (needs_swap) {
+					int32_t *bw = surf.bones.ptrw();
+					for (int bi = 0; bi < bsz; bi++) {
+						uint16_t v = (uint16_t)bw[bi];
+						bw[bi] = (int32_t)(((v & 0x00FFu) << 8) | ((v & 0xFF00u) >> 8));
+					}
+				}
+			}
 			surf.infl = (surf.bones.size() == surf.verts.size() * 8) ? 8 : 4;
 			surf.valid = true;
 		}
