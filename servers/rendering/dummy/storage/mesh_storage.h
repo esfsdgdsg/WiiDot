@@ -51,6 +51,10 @@ private:
 
 	struct DummyMultiMesh {
 		PackedFloat32Array buffer;
+		Vector<Transform3D> transforms;
+		Vector<Color> colors;
+		RID mesh;
+		int visible_instances = -1;
 	};
 
 	mutable RID_Owner<DummyMultiMesh, true> multimesh_owner;
@@ -189,32 +193,75 @@ public:
 	virtual void _multimesh_initialize(RID p_rid) override;
 	virtual void _multimesh_free(RID p_rid) override;
 
-	virtual void _multimesh_allocate_data(RID p_multimesh, int p_instances, RSE::MultimeshTransformFormat p_transform_format, bool p_use_colors = false, bool p_use_custom_data = false, bool p_use_indirect = false) override {}
-	virtual int _multimesh_get_instance_count(RID p_multimesh) const override { return 0; }
+	virtual void _multimesh_allocate_data(RID p_multimesh, int p_instances, RSE::MultimeshTransformFormat p_transform_format, bool p_use_colors = false, bool p_use_custom_data = false, bool p_use_indirect = false) override {
+		DummyMultiMesh *mm = multimesh_owner.get_or_null(p_multimesh);
+		if (!mm) return;
+		mm->transforms.resize(MAX(0, p_instances));
+		for (int i = 0; i < mm->transforms.size(); i++) {
+			mm->transforms.write[i] = Transform3D();
+		}
+		if (p_use_colors) {
+			mm->colors.resize(MAX(0, p_instances));
+			for (int i = 0; i < mm->colors.size(); i++) {
+				mm->colors.write[i] = Color(1, 1, 1, 1);
+			}
+		} else {
+			mm->colors.clear();
+		}
+		mm->visible_instances = -1;
+	}
+	virtual int _multimesh_get_instance_count(RID p_multimesh) const override {
+		DummyMultiMesh *mm = multimesh_owner.get_or_null(p_multimesh);
+		return mm ? mm->transforms.size() : 0;
+	}
 
-	virtual void _multimesh_set_mesh(RID p_multimesh, RID p_mesh) override {}
-	virtual void _multimesh_instance_set_transform(RID p_multimesh, int p_index, const Transform3D &p_transform) override {}
+	virtual void _multimesh_set_mesh(RID p_multimesh, RID p_mesh) override {
+		DummyMultiMesh *mm = multimesh_owner.get_or_null(p_multimesh);
+		if (mm) mm->mesh = p_mesh;
+	}
+	virtual void _multimesh_instance_set_transform(RID p_multimesh, int p_index, const Transform3D &p_transform) override {
+		DummyMultiMesh *mm = multimesh_owner.get_or_null(p_multimesh);
+		if (mm && p_index >= 0 && p_index < mm->transforms.size()) mm->transforms.write[p_index] = p_transform;
+	}
 	virtual void _multimesh_instance_set_transform_2d(RID p_multimesh, int p_index, const Transform2D &p_transform) override {}
-	virtual void _multimesh_instance_set_color(RID p_multimesh, int p_index, const Color &p_color) override {}
+	virtual void _multimesh_instance_set_color(RID p_multimesh, int p_index, const Color &p_color) override {
+		DummyMultiMesh *mm = multimesh_owner.get_or_null(p_multimesh);
+		if (mm && p_index >= 0 && p_index < mm->colors.size()) mm->colors.write[p_index] = p_color;
+	}
 	virtual void _multimesh_instance_set_custom_data(RID p_multimesh, int p_index, const Color &p_color) override {}
 
 	virtual void _multimesh_set_custom_aabb(RID p_multimesh, const AABB &p_aabb) override {}
 	virtual AABB _multimesh_get_custom_aabb(RID p_multimesh) const override { return AABB(); }
 
-	virtual RID _multimesh_get_mesh(RID p_multimesh) const override { return RID(); }
+	virtual RID _multimesh_get_mesh(RID p_multimesh) const override {
+		DummyMultiMesh *mm = multimesh_owner.get_or_null(p_multimesh);
+		return mm ? mm->mesh : RID();
+	}
 	virtual AABB _multimesh_get_aabb(RID p_multimesh) override { return AABB(); }
 
-	virtual Transform3D _multimesh_instance_get_transform(RID p_multimesh, int p_index) const override { return Transform3D(); }
+	virtual Transform3D _multimesh_instance_get_transform(RID p_multimesh, int p_index) const override {
+		DummyMultiMesh *mm = multimesh_owner.get_or_null(p_multimesh);
+		return (mm && p_index >= 0 && p_index < mm->transforms.size()) ? mm->transforms[p_index] : Transform3D();
+	}
 	virtual Transform2D _multimesh_instance_get_transform_2d(RID p_multimesh, int p_index) const override { return Transform2D(); }
-	virtual Color _multimesh_instance_get_color(RID p_multimesh, int p_index) const override { return Color(); }
+	virtual Color _multimesh_instance_get_color(RID p_multimesh, int p_index) const override {
+		DummyMultiMesh *mm = multimesh_owner.get_or_null(p_multimesh);
+		return (mm && p_index >= 0 && p_index < mm->colors.size()) ? mm->colors[p_index] : Color(1, 1, 1, 1);
+	}
 	virtual Color _multimesh_instance_get_custom_data(RID p_multimesh, int p_index) const override { return Color(); }
 	virtual void _multimesh_set_buffer(RID p_multimesh, const Vector<float> &p_buffer) override;
 	virtual RID _multimesh_get_command_buffer_rd_rid(RID p_multimesh) const override { return RID(); }
 	virtual RID _multimesh_get_buffer_rd_rid(RID p_multimesh) const override { return RID(); }
 	virtual Vector<float> _multimesh_get_buffer(RID p_multimesh) const override;
 
-	virtual void _multimesh_set_visible_instances(RID p_multimesh, int p_visible) override {}
-	virtual int _multimesh_get_visible_instances(RID p_multimesh) const override { return 0; }
+	virtual void _multimesh_set_visible_instances(RID p_multimesh, int p_visible) override {
+		DummyMultiMesh *mm = multimesh_owner.get_or_null(p_multimesh);
+		if (mm) mm->visible_instances = p_visible;
+	}
+	virtual int _multimesh_get_visible_instances(RID p_multimesh) const override {
+		DummyMultiMesh *mm = multimesh_owner.get_or_null(p_multimesh);
+		return mm ? mm->visible_instances : -1;
+	}
 
 	MultiMeshInterpolator *_multimesh_get_interpolator(RID p_multimesh) const override { return nullptr; }
 
