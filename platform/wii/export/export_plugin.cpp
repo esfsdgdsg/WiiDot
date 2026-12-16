@@ -660,11 +660,77 @@ Error EditorExportPlatformWii::export_project(const Ref<EditorExportPreset> &p_p
 				TTR("packaging/embed_pck_in_dol is disabled. Copy game.pck alongside your .dol file on the Wii SD card."));
 	}
 
-	// 4. Write Homebrew Channel meta.xml
+	// 4. Write Homebrew Channel meta.xml, 128x48 icon.png, and ready-to-copy apps/<name>/ folder
 	if (bool(p_preset->get("packaging/generate_meta_xml"))) {
+		String meta_xml = _generate_meta_xml(p_preset);
 		Ref<FileAccess> meta_f = FileAccess::open(base_dir.path_join("meta.xml"), FileAccess::WRITE);
 		if (meta_f.is_valid()) {
-			meta_f->store_string(_generate_meta_xml(p_preset));
+			meta_f->store_string(meta_xml);
+		}
+
+		// Build 128x48 Homebrew Channel icon.png from project icon (or clean WiiDot banner fallback)
+		Ref<Image> hbc_icon = Image::create_empty(128, 48, false, Image::FORMAT_RGBA8);
+		hbc_icon->fill(Color(0.08f, 0.14f, 0.24f, 1.0f));
+		String proj_icon_path = GLOBAL_GET("application/config/icon");
+		if (!proj_icon_path.is_empty() && FileAccess::exists(proj_icon_path)) {
+			Ref<Image> src_img;
+			src_img.instantiate();
+			if (src_img->load(proj_icon_path) == OK && !src_img->is_empty()) {
+				src_img->convert(Image::FORMAT_RGBA8);
+				int th = 40;
+				int tw = MAX(1, (src_img->get_width() * th) / MAX(1, src_img->get_height()));
+				if (tw > 120) {
+					tw = 120;
+					th = MAX(1, (src_img->get_height() * tw) / MAX(1, src_img->get_width()));
+				}
+				src_img->resize(tw, th, Image::INTERPOLATE_LANCZOS);
+				hbc_icon->blend_rect(src_img, Rect2i(0, 0, tw, th), Point2i((128 - tw) / 2, (48 - th) / 2));
+			}
+		} else {
+			for (int y = 4; y < 44; y++) {
+				for (int x = 4; x < 124; x++) {
+					if (y == 4 || y == 43 || x == 4 || x == 123) {
+						hbc_icon->set_pixel(x, y, Color(0.28f, 0.65f, 0.98f, 1.0f));
+					}
+				}
+			}
+		}
+		String icon_path = base_dir.path_join("icon.png");
+		hbc_icon->save_png(icon_path);
+
+		// Assemble full Homebrew Channel SD folder: <export_dir>/apps/<app_name>/
+		Variant v_name = p_preset->get("application/app_name");
+		String raw_name = (v_name.get_type() == Variant::STRING) ? String(v_name).strip_edges() : String();
+		if (raw_name.is_empty()) {
+			raw_name = String(GLOBAL_GET("application/config/name")).strip_edges();
+		}
+		if (raw_name.is_empty()) {
+			raw_name = "godot_wii";
+		}
+		String safe_name;
+		for (int i = 0; i < raw_name.length(); i++) {
+			char32_t c = raw_name[i];
+			if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-') {
+				safe_name += c;
+			} else if (c == ' ') {
+				safe_name += '_';
+			}
+		}
+		if (safe_name.is_empty()) {
+			safe_name = "godot_wii";
+		}
+		String hbc_dir = base_dir.path_join("apps").path_join(safe_name);
+		Ref<DirAccess> hbc_da = DirAccess::create(DirAccess::ACCESS_FILESYSTEM);
+		if (hbc_da.is_valid() && hbc_da->make_dir_recursive(hbc_dir) == OK) {
+			hbc_da->copy(p_path, hbc_dir.path_join("boot.dol"));
+			hbc_da->copy(base_dir.path_join("meta.xml"), hbc_dir.path_join("meta.xml"));
+			hbc_da->copy(icon_path, hbc_dir.path_join("icon.png"));
+			if (FileAccess::exists(base_dir.path_join("wii_config.ini"))) {
+				hbc_da->copy(base_dir.path_join("wii_config.ini"), hbc_dir.path_join("wii_config.ini"));
+			}
+			if (!embed_pck && FileAccess::exists(pck_path)) {
+				hbc_da->copy(pck_path, hbc_dir.path_join("game.pck"));
+			}
 		}
 	}
 

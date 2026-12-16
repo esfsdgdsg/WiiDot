@@ -1514,6 +1514,12 @@ void DisplayServerWii::swap_buffers() {
 		gx_renderer.set_lights(lights);
 
 		Camera3D *cam = root->get_camera_3d();
+		if (!cam) {
+			Color clear = ProjectSettings::get_singleton()
+					? Color(ProjectSettings::get_singleton()->get_setting("rendering/environment/defaults/default_clear_color", Color(0.3f, 0.3f, 0.3f, 1.0f)))
+					: Color(0.3f, 0.3f, 0.3f, 1.0f);
+			gx_renderer.set_clear_color(clear);
+		}
 		if (cam) {
 			Transform3D cam_xform = cam->get_global_transform();
 			float fov = cam->get_fov();
