@@ -1461,11 +1461,14 @@ Array RenderingServer::_get_array_from_surface(uint64_t p_format, Vector<uint8_t
 							Vector<Vector3> normals;
 							normals.resize(p_vertex_len);
 							Vector3 *normalsw = normals.ptrw();
+							ERR_FAIL_NULL_V(normalsw, Array());
 
+#ifndef WII_ENABLED
 							Vector<float> tangents;
 							tangents.resize(p_vertex_len * 4);
 							float *tangentsw = tangents.ptrw();
-							ERR_FAIL_COND_V(!normalsw || !tangentsw, Array());
+							ERR_FAIL_NULL_V(tangentsw, Array());
+#endif
 
 							for (int j = 0; j < p_vertex_len; j++) {
 								const uint16_t *n = reinterpret_cast<const uint16_t *>(&r[j * normal_elem_size + offsets[RSE::ARRAY_NORMAL]]);
@@ -1481,13 +1484,17 @@ Array RenderingServer::_get_array_from_surface(uint64_t p_format, Vector<uint8_t
 								_get_tbn_from_axis_angle(axis, angle, normal, tan);
 
 								normalsw[j] = normal;
+#ifndef WII_ENABLED
 								tangentsw[j * 4 + 0] = tan.x;
 								tangentsw[j * 4 + 1] = tan.y;
 								tangentsw[j * 4 + 2] = tan.z;
 								tangentsw[j * 4 + 3] = tan.w;
+#endif
 							}
 							ret[RSE::ARRAY_NORMAL] = normals;
+#ifndef WII_ENABLED
 							ret[RSE::ARRAY_TANGENT] = tangents;
+#endif
 
 						} else {
 							for (int j = 0; j < p_vertex_len; j++) {
