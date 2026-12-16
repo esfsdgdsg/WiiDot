@@ -37,6 +37,9 @@
 #include "core/templates/list.h"
 
 #include <fcntl.h>
+#ifdef WII_ENABLED
+#include <sys/iosupport.h>
+#endif
 #include <sys/ioctl.h>
 #include <sys/stat.h>
 #ifdef __linux__
@@ -325,6 +328,16 @@ Error DirAccessUnix::make_dir(String p_dir) {
 	}
 
 	p_dir = fix_path(p_dir);
+
+#ifdef WII_ENABLED
+	{
+		CharString cs = p_dir.utf8();
+		int dev = FindDevice(cs.get_data());
+		if (dev < 0 || !devoptab_list[dev] || !devoptab_list[dev]->mkdir_r) {
+			return ERR_CANT_CREATE;
+		}
+	}
+#endif
 
 	bool success = (mkdir(p_dir.utf8().get_data(), S_IRWXU | S_IRWXG | S_IROTH | S_IXOTH) == 0);
 	int err = errno;
