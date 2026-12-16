@@ -1,6 +1,6 @@
 <div align="center">
 
-  <img width="80" height="80" alt="WiiDot Logo" src="https://github.com/user-attachments/assets/609f321e-7c35-4519-b683-455cead0a708" />
+  <img width="80" height="80" alt="watermark-removed-743553680-609f321e-7c35-4519-b683-455cead0a708" src="https://github.com/user-attachments/assets/b7155957-a27e-453e-bb78-9498a73b1846" />
 
   <h1>WiiDot</h1>
 
