@@ -774,7 +774,7 @@ void GXRendererWii::_submit_verts(const Vector<Vertex3D> &p_vertices, const Mate
 	Color alb = _adjust_color(p_mat.albedo);
 	bool has_uv_xform = (p_mat.uv_scale != Vector2(1.0f, 1.0f) || p_mat.uv_offset != Vector2(0.0f, 0.0f));
 
-	const int max_batch = 60000;
+	const int max_batch = 12000;
 	int total = p_vertices.size();
 	for (int offset = 0; offset < total; offset += max_batch) {
 		int count = MIN(max_batch, total - offset);
@@ -794,6 +794,9 @@ void GXRendererWii::_submit_verts(const Vector<Vertex3D> &p_vertices, const Mate
 			GX_TexCoord2f32(tu, tv);
 		}
 		GX_End();
+		if (total > max_batch) {
+			GX_Flush();
+		}
 	}
 #endif
 }
@@ -815,7 +818,7 @@ static void _submit_indexed_verts(const Vector<Vector3> &p_pos, const Vector<Vec
 	u8 cb = (u8)(CLAMP(alb.b, 0.0f, 1.0f) * 255.0f);
 	u8 ca = (u8)(CLAMP(alb.a, 0.0f, 1.0f) * 255.0f);
 
-	const int max_batch = 60000;
+	const int max_batch = 12000;
 	if (p_indices && !p_indices->is_empty()) {
 		int total = (p_indices->size() / 3) * 3;
 		const int32_t *ip = p_indices->ptr();
@@ -841,6 +844,7 @@ static void _submit_indexed_verts(const Vector<Vector3> &p_pos, const Vector<Vec
 				}
 			}
 			GX_End();
+			GX_Flush();
 		}
 	} else {
 		int total = (vcount / 3) * 3;
@@ -864,6 +868,7 @@ static void _submit_indexed_verts(const Vector<Vector3> &p_pos, const Vector<Vec
 				}
 			}
 			GX_End();
+			GX_Flush();
 		}
 	}
 #endif
