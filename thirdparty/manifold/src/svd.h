@@ -98,6 +98,9 @@ inline Givens ApproximateGivensQuaternion(Symmetric3x3& A) {
 }
 // Function used to apply a Givens rotation S. Calculates the weights and
 // updates the quaternion to contain the cumulative rotation
+#ifdef _S
+#undef _S
+#endif
 inline void JacobiConjugation(const int32_t x, const int32_t y, const int32_t z,
                               Symmetric3x3& S, vec4& q) {
   auto g = ApproximateGivensQuaternion(S);

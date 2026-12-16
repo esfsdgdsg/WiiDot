@@ -49,6 +49,10 @@
 #include "scene/3d/light_3d.h"
 #include "scene/3d/mesh_instance_3d.h"
 #include "scene/3d/multimesh_instance_3d.h"
+#include "modules/modules_enabled.gen.h"
+#ifdef MODULE_CSG_ENABLED
+#include "modules/csg/csg_shape.h"
+#endif
 #include "scene/3d/skeleton_3d.h"
 #include "scene/3d/sprite_3d.h"
 #include "scene/3d/world_environment.h"
@@ -535,6 +539,31 @@ static void _collect_3d_items(Node *p_node, GXRendererWii &r_gx, const Transform
 				}
 			}
 		}
+#ifdef MODULE_CSG_ENABLED
+	} else if (CSGShape3D *csg = Object::cast_to<CSGShape3D>(p_node)) {
+		if (csg->is_visible_in_tree() && csg->is_root_shape()) {
+			Array meshes = csg->get_meshes();
+			if (meshes.size() >= 2) {
+				Transform3D local_xf = meshes[0];
+				Ref<Mesh> mesh = meshes[1];
+				if (mesh.is_valid()) {
+					Transform3D xform = csg->get_global_transform() * local_xf;
+					int scount = mesh->get_surface_count();
+					for (int s = 0; s < scount; s++) {
+						const Vector<GXRendererWii::Vertex3D> *tris = _get_surface_tris(mesh, s);
+						if (!tris || tris->is_empty()) continue;
+						DrawItem3D item;
+						item.xform = xform;
+						item.cam_dist_sq = xform.origin.distance_squared_to(p_cam_xform.origin);
+						item.verts_ptr = tris;
+						Ref<Material> mat = mesh->surface_get_material(s);
+						_extract_material(mat, item.mat, r_gx, xform, p_cam_xform);
+						push_item(item);
+					}
+				}
+			}
+		}
+#endif
 	} else if (MultiMeshInstance3D *mmi = Object::cast_to<MultiMeshInstance3D>(p_node)) {
 		if (mmi->is_visible_in_tree() && mmi->get_multimesh().is_valid()) {
 			Ref<MultiMesh> mm = mmi->get_multimesh();

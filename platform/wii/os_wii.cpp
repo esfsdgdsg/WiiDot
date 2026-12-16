@@ -56,6 +56,22 @@ uint64_t __atomic_load_8(const volatile void *ptr, int) {
 void __atomic_store_8(volatile void *ptr, uint64_t val, int) {
 	*(volatile uint64_t *)ptr = val;
 }
+bool __atomic_compare_exchange_8(volatile void *ptr, void *expected, uint64_t desired, bool, int, int) {
+	volatile uint64_t *p = (volatile uint64_t *)ptr;
+	uint64_t *exp = (uint64_t *)expected;
+	if (*p == *exp) {
+		*p = desired;
+		return true;
+	}
+	*exp = *p;
+	return false;
+}
+uint64_t __atomic_fetch_add_8(volatile void *ptr, uint64_t val, int) {
+	volatile uint64_t *p = (volatile uint64_t *)ptr;
+	uint64_t old = *p;
+	*p = old + val;
+	return old;
+}
 }
 #endif
 
