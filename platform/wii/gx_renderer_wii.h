@@ -209,6 +209,7 @@ public:
 
 	const Config &get_config() const { return config; }
 	void set_quality_preset(QualityPreset p_preset);
+	void set_widescreen(bool p_enabled) { config.widescreen_16_9 = p_enabled; }
 	void set_clear_color(const Color &p_color);
 	void set_ambient_color(const Color &p_color) { ambient_color = p_color; }
 	void set_tonemap(const TonemapState &p_tm) { tonemap = p_tm; }
@@ -231,6 +232,8 @@ public:
 	void begin_2d();
 	void draw_rect_2d(const Rect2 &p_rect, const Color &p_color);
 	void draw_rect_outline_2d(const Rect2 &p_rect, const Color &p_color, float p_width = 1.5f);
+	void draw_rounded_rect_2d(const Rect2 &p_rect, const Color &p_color, float p_radius);
+	void draw_rounded_rect_outline_2d(const Rect2 &p_rect, const Color &p_color, float p_width, float p_radius);
 	void draw_triangles_2d(const Vector<Vector2> &p_points, const Color &p_color);
 	void draw_textured_rect_2d(const Rect2 &p_rect, uint64_t p_tex_key, const Rect2 &p_uv_rect, const Color &p_modulate);
 	void draw_quad_2d(const Rect2 &p_rect, const Rect2 &p_uv_rect, const Color &p_modulate);

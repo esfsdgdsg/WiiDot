@@ -59,6 +59,7 @@
 #include "scene/gui/line_edit.h"
 #include "scene/gui/nine_patch_rect.h"
 #include "scene/gui/panel.h"
+#include "scene/gui/panel_container.h"
 #include "scene/gui/progress_bar.h"
 #include "scene/gui/rich_text_label.h"
 #include "scene/gui/slider.h"
@@ -91,6 +92,7 @@ namespace {
 static HashMap<uint64_t, Vector<GXRendererWii::Vertex3D>> g_mesh_cache;
 static HashSet<uint64_t> g_failed_textures;
 static HashMap<uint64_t, float> g_roughness_cache;
+static HashMap<uint64_t, float> g_particle_start_time;
 
 // Wii On-Screen Keyboard state for interactive LineEdit / TextEdit
 static ObjectID g_osk_target_id;
@@ -278,8 +280,8 @@ static void _collect_lights_and_env(Node *p_node, Vector<GXRendererWii::LightInf
 						r_gx.set_fog(true, env->get_fog_depth_begin(), env->get_fog_depth_end(), fcol, false);
 					} else {
 						float dens = MAX(0.0005f, env->get_fog_density());
-						float fend = CLAMP(2.5f / dens, 8.0f, 400.0f);
-						r_gx.set_fog(true, 1.0f, fend, fcol, true);
+						float fend = CLAMP(4.5f / dens, 20.0f, 400.0f);
+						r_gx.set_fog(true, 3.0f, fend, fcol, true);
 					}
 				} else {
 					r_gx.set_fog(false, 12.0f, 65.0f, Color(0.5f, 0.5f, 0.5f, 1.0f), false);
@@ -541,20 +543,23 @@ static void _collect_3d_items(Node *p_node, GXRendererWii &r_gx, const Transform
 				Transform3D base_xform = mmi->get_global_transform();
 				int icount = mm->get_visible_instance_count();
 				if (icount < 0) icount = mm->get_instance_count();
-				icount = MIN(icount, 128);
+				icount = MIN(icount, 256);
 				int scount = mesh->get_surface_count();
 				for (int s = 0; s < scount; s++) {
 					const Vector<GXRendererWii::Vertex3D> *tris = _get_surface_tris(mesh, s);
 					if (!tris || tris->is_empty()) continue;
 					Ref<Material> mat = mmi->get_material_override();
 					if (mat.is_null()) mat = mesh->surface_get_material(s);
+					GXRendererWii::MaterialState base_mat;
+					_extract_material(mat, base_mat, r_gx, base_xform, p_cam_xform);
+					bool use_colors = mm->is_using_colors();
 					for (int idx = 0; idx < icount; idx++) {
 						DrawItem3D item;
 						item.xform = base_xform * mm->get_instance_transform(idx);
 						item.cam_dist_sq = item.xform.origin.distance_squared_to(p_cam_xform.origin);
 						item.verts_ptr = tris;
-						_extract_material(mat, item.mat, r_gx, item.xform, p_cam_xform);
-						if (mm->is_using_colors()) {
+						item.mat = base_mat;
+						if (use_colors) {
 							item.mat.albedo = item.mat.albedo * mm->get_instance_color(idx);
 						}
 						push_item(item);
@@ -591,10 +596,24 @@ static void _collect_3d_items(Node *p_node, GXRendererWii &r_gx, const Transform
 			float t_now = (float)(OS::get_singleton()->get_ticks_msec() * 0.001);
 			Vector3 grav = cp3->get_gravity();
 			Vector3 dir = cp3->get_direction().normalized();
-			float vel = cp3->get_param_min(CPUParticles3D::PARAM_INITIAL_LINEAR_VELOCITY);
-			float scl = MAX(0.05f, cp3->get_param_min(CPUParticles3D::PARAM_SCALE)) * 0.15f;
+			float vel_min = cp3->get_param_min(CPUParticles3D::PARAM_INITIAL_LINEAR_VELOCITY);
+			float vel_max = MAX(vel_min, cp3->get_param_max(CPUParticles3D::PARAM_INITIAL_LINEAR_VELOCITY));
+			float spread_deg = cp3->get_spread();
+			float scl = MAX(0.12f, cp3->get_param_min(CPUParticles3D::PARAM_SCALE) * 0.24f);
 			Transform3D base = cp3->get_global_transform();
 			Color pcol = cp3->get_color();
+			Ref<Mesh> pmesh = cp3->get_mesh();
+			if (pmesh.is_valid() && pmesh->get_surface_count() > 0) {
+				Ref<BaseMaterial3D> pmat = pmesh->surface_get_material(0);
+				if (pmat.is_valid()) {
+					Color mc = pmat->get_albedo();
+					if (pmat->get_feature(BaseMaterial3D::FEATURE_EMISSION)) {
+						Color em = pmat->get_emission() * pmat->get_emission_energy_multiplier();
+						mc = Color(CLAMP(mc.r + em.r, 0.0f, 1.0f), CLAMP(mc.g + em.g, 0.0f, 1.0f), CLAMP(mc.b + em.b, 0.0f, 1.0f), mc.a);
+					}
+					pcol = pcol * mc;
+				}
+			}
 			Vector<GXRendererWii::Vertex3D> quad;
 			quad.resize(6);
 			GXRendererWii::Vertex3D v0{ Vector3(-scl, scl, 0), Vector3(0, 0, 1), Vector2(0, 0), Color(1, 1, 1, 1) };
@@ -603,18 +622,44 @@ static void _collect_3d_items(Node *p_node, GXRendererWii &r_gx, const Transform
 			GXRendererWii::Vertex3D v3{ Vector3(-scl, -scl, 0), Vector3(0, 0, 1), Vector2(0, 1), Color(1, 1, 1, 1) };
 			quad.write[0] = v0; quad.write[1] = v1; quad.write[2] = v2;
 			quad.write[3] = v0; quad.write[4] = v2; quad.write[5] = v3;
+			uint64_t pid = (uint64_t)cp3->get_instance_id();
+			if (!g_particle_start_time.has(pid)) {
+				g_particle_start_time[pid] = t_now;
+			}
+			float elapsed_p = MAX(0.0f, t_now - g_particle_start_time[pid]);
+			bool one_shot = cp3->get_one_shot();
+			float exp_ratio = cp3->get_explosiveness_ratio();
 			for (int i = 0; i < amount; i++) {
-				float phase = Math::fmod(t_now + (float)i * (life / (float)amount), life);
+				float delay = (float)i * (life / (float)amount) * (1.0f - exp_ratio);
+				float phase = 0.0f;
+				if (one_shot) {
+					phase = elapsed_p - delay;
+					if (phase < 0.0f || phase >= life) {
+						continue;
+					}
+				} else {
+					phase = Math::fmod(elapsed_p + delay, life);
+				}
 				float ang = (float)i * 2.39996f;
-				Vector3 spread(Math::cos(ang) * 0.35f, 0.2f, Math::sin(ang) * 0.35f);
-				Vector3 v0_dir = (dir + spread).normalized() * vel;
-				Vector3 pos = v0_dir * phase + 0.5f * grav * phase * phase;
+				float elev = ((float)(i % 7) / 3.0f) - 1.0f;
+				Vector3 v0_dir;
+				if (spread_deg >= 90.0f) {
+					float r_xz = Math::sqrt(MAX(0.0f, 1.0f - elev * elev));
+					v0_dir = Vector3(Math::cos(ang) * r_xz, elev, Math::sin(ang) * r_xz);
+				} else {
+					Vector3 spread(Math::cos(ang) * 0.35f, 0.2f, Math::sin(ang) * 0.35f);
+					v0_dir = (dir + spread).normalized();
+				}
+				float spd = Math::lerp(vel_min, vel_max, (float)(i % 5) / 4.0f);
+				Vector3 pos = v0_dir * spd * phase + 0.5f * grav * phase * phase;
 				DrawItem3D item;
 				item.xform = Transform3D(p_cam_xform.basis.orthonormalized(), base.xform(pos));
 				item.cam_dist_sq = item.xform.origin.distance_squared_to(p_cam_xform.origin);
 				item.owned_verts = quad;
 				item.mat.unshaded = true;
 				item.mat.transparent = true;
+				item.mat.disable_fog = true;
+				item.mat.depth_draw_mode = 2;
 				item.mat.cull_mode = 2;
 				item.mat.albedo = Color(pcol.r, pcol.g, pcol.b, pcol.a * (1.0f - phase / life));
 				push_item(item);
@@ -626,6 +671,30 @@ static void _collect_3d_items(Node *p_node, GXRendererWii &r_gx, const Transform
 		_collect_3d_items(p_node->get_child(i), r_gx, p_cam_xform, r_opaque, r_transp);
 	}
 }
+
+static float _measure_real_font_width(const Ref<Font> &p_font, int p_font_size, const String &p_text) {
+	if (p_text.is_empty()) return 0.0f;
+	TextServer *ts = TextServerManager::get_singleton() ? TextServerManager::get_singleton()->get_primary_interface().ptr() : nullptr;
+	if (p_font.is_valid() && ts) {
+		TypedArray<RID> rids = p_font->get_rids();
+		if (rids.size() > 0) {
+			RID frid = rids[0];
+			int fsz = MAX(8, p_font_size);
+			float w = 0.0f;
+			for (int i = 0; i < p_text.length(); i++) {
+				char32_t ch = p_text[i];
+				if (ch == '\n') break;
+				int32_t glyph = ts->font_get_glyph_index(frid, fsz, ch, 0);
+				Vector2 adv = ts->font_get_glyph_advance(frid, fsz, glyph);
+				w += adv.x > 0.0f ? adv.x : (float)fsz * 0.5f;
+			}
+			return w;
+		}
+	}
+	return (float)p_text.length() * (float)p_font_size * 0.55f;
+}
+
+static HashMap<uint64_t, Vector2i> g_font_atlas_sizes;
 
 static void _draw_real_font_text(GXRendererWii &r_gx, const Ref<Font> &p_font, int p_font_size, const Vector2 &p_pos, const String &p_text, const Color &p_color) {
 	if (p_text.is_empty()) {
@@ -644,8 +713,8 @@ static void _draw_real_font_text(GXRendererWii &r_gx, const Ref<Font> &p_font, i
 					ts->font_get_glyph_texture_idx(frid, fsz, g);
 				}
 			}
-			float ascent = (float)ts->font_get_ascent(frid, fsz.x);
-			Vector2 pen = p_pos + Vector2(0, ascent > 0.0f ? ascent : (float)fsz.x);
+			float ascent = Math::floor((float)ts->font_get_ascent(frid, fsz.x));
+			Vector2 pen(Math::floor(p_pos.x), Math::floor(p_pos.y) + (ascent > 0.0f ? ascent : (float)fsz.x));
 			bool drew_any = false;
 			for (int i = 0; i < p_text.length(); i++) {
 				char32_t ch = p_text[i];
@@ -658,18 +727,26 @@ static void _draw_real_font_text(GXRendererWii &r_gx, const Ref<Font> &p_font, i
 				Vector2 adv = ts->font_get_glyph_advance(frid, fsz.x, glyph);
 				int32_t tex_idx = ts->font_get_glyph_texture_idx(frid, fsz, glyph);
 				if (tex_idx >= 0) {
-					Ref<Image> atlas = ts->font_get_texture_image(frid, fsz, tex_idx);
-					if (atlas.is_valid() && !atlas->is_empty()) {
-						uint64_t tkey = 0xF000000000000000ULL ^ ((uint64_t)frid.get_id() << 16) ^ ((uint64_t)fsz.x << 4) ^ (uint64_t)tex_idx;
-						if (!r_gx.has_texture(tkey)) {
+					uint64_t tkey = 0xF000000000000000ULL ^ ((uint64_t)frid.get_id() << 16) ^ ((uint64_t)fsz.x << 4) ^ (uint64_t)tex_idx;
+					Vector2i atlas_sz(0, 0);
+					if (!r_gx.has_texture(tkey) || !g_font_atlas_sizes.has(tkey)) {
+						Ref<Image> atlas = ts->font_get_texture_image(frid, fsz, tex_idx);
+						if (atlas.is_valid() && !atlas->is_empty()) {
 							r_gx.upload_texture(tkey, atlas);
+							atlas_sz = Vector2i(atlas->get_width(), atlas->get_height());
+							g_font_atlas_sizes[tkey] = atlas_sz;
 						}
+					} else {
+						atlas_sz = g_font_atlas_sizes[tkey];
+					}
+					if (atlas_sz.x > 0 && atlas_sz.y > 0) {
 						Vector2 gsz = ts->font_get_glyph_size(frid, fsz, glyph);
 						Vector2 gofs = ts->font_get_glyph_offset(frid, fsz, glyph);
 						Rect2 uv = ts->font_get_glyph_uv_rect(frid, fsz, glyph);
-						if (gsz.x > 0.0f && gsz.y > 0.0f && atlas->get_width() > 0 && atlas->get_height() > 0) {
-							Rect2 norm_uv(uv.position.x / atlas->get_width(), uv.position.y / atlas->get_height(), uv.size.x / atlas->get_width(), uv.size.y / atlas->get_height());
-							r_gx.draw_textured_rect_2d(Rect2(pen + gofs, gsz), tkey, norm_uv, p_color);
+						if (gsz.x > 0.0f && gsz.y > 0.0f) {
+							Rect2 norm_uv(uv.position.x / (float)atlas_sz.x, uv.position.y / (float)atlas_sz.y, uv.size.x / (float)atlas_sz.x, uv.size.y / (float)atlas_sz.y);
+							Vector2 gp(Math::floor(pen.x + gofs.x), Math::floor(pen.y + gofs.y));
+							r_gx.draw_textured_rect_2d(Rect2(gp, gsz), tkey, norm_uv, p_color);
 							drew_any = true;
 						}
 					}
@@ -696,6 +773,7 @@ static void _draw_stylebox_or_default(GXRendererWii &r_gx, Control *p_ctrl, cons
 	Color bg = p_default_bg;
 	Color border = p_default_border;
 	float bw = p_draw_border ? 1.5f : 0.0f;
+	float radius = 3.0f;
 	Ref<StyleBox> sb = p_ctrl->get_theme_stylebox(p_sb_name);
 	if (StyleBoxFlat *sbf = Object::cast_to<StyleBoxFlat>(sb.ptr())) {
 		bg = sbf->get_bg_color();
@@ -703,11 +781,16 @@ static void _draw_stylebox_or_default(GXRendererWii &r_gx, Control *p_ctrl, cons
 		if (max_bw > 0) {
 			border = sbf->get_border_color();
 			bw = (float)max_bw;
+		} else {
+			bw = 0.0f;
 		}
+		int cr = MAX(MAX(sbf->get_corner_radius(CORNER_TOP_LEFT), sbf->get_corner_radius(CORNER_TOP_RIGHT)),
+				MAX(sbf->get_corner_radius(CORNER_BOTTOM_LEFT), sbf->get_corner_radius(CORNER_BOTTOM_RIGHT)));
+		radius = (float)cr;
 	}
-	r_gx.draw_rect_2d(p_rect, bg * p_ctrl->get_modulate());
+	r_gx.draw_rounded_rect_2d(p_rect, bg * p_ctrl->get_modulate(), radius);
 	if (bw > 0.0f) {
-		r_gx.draw_rect_outline_2d(p_rect, border * p_ctrl->get_modulate(), bw);
+		r_gx.draw_rounded_rect_outline_2d(p_rect, border * p_ctrl->get_modulate(), bw, radius);
 	}
 }
 
@@ -718,9 +801,11 @@ static void _render_live_2d(Node *p_node, GXRendererWii &r_gx, bool p_ir_valid, 
 			r_gx.draw_rect_2d(_ctrl_screen_rect(cr), cr->get_color() * cr->get_modulate());
 		}
 	} else if (TextureRect *tr = Object::cast_to<TextureRect>(p_node)) {
-		if (tr->is_visible_in_tree()) {
+		if (tr->is_visible_in_tree() && tr->get_texture().is_valid()) {
 			uint64_t tkey = _ensure_gx_texture(tr->get_texture(), r_gx);
-			r_gx.draw_textured_rect_2d(_ctrl_screen_rect(tr), tkey, Rect2(0, 0, 1, 1), tr->get_modulate());
+			if (tkey != 0) {
+				r_gx.draw_textured_rect_2d(_ctrl_screen_rect(tr), tkey, Rect2(0, 0, 1, 1), tr->get_modulate() * tr->get_self_modulate());
+			}
 		}
 	} else if (Sprite2D *sp = Object::cast_to<Sprite2D>(p_node)) {
 		if (sp->is_visible_in_tree()) {
@@ -734,7 +819,9 @@ static void _render_live_2d(Node *p_node, GXRendererWii &r_gx, bool p_ir_valid, 
 				Vector2 sz = (tex.is_valid() ? tex->get_size() * sp->get_global_scale() : Vector2(40, 40)) * cam_scale;
 				Rect2 rect = sp->is_centered() ? Rect2(pos - sz * 0.5f, sz) : Rect2(pos, sz);
 				uint64_t tkey = _ensure_gx_texture(tex, r_gx);
-				r_gx.draw_textured_rect_2d(rect, tkey, Rect2(0, 0, 1, 1), sp->get_modulate());
+				if (tkey != 0) {
+					r_gx.draw_textured_rect_2d(rect, tkey, Rect2(0, 0, 1, 1), sp->get_modulate() * sp->get_self_modulate());
+				}
 			}
 		}
 	} else if (AnimatedSprite2D *asp = Object::cast_to<AnimatedSprite2D>(p_node)) {
@@ -747,7 +834,10 @@ static void _render_live_2d(Node *p_node, GXRendererWii &r_gx, bool p_ir_valid, 
 					Vector2 pos = asp->get_global_position();
 					Vector2 sz = tex->get_size() * asp->get_global_scale();
 					Rect2 rect = asp->is_centered() ? Rect2(pos - sz * 0.5f, sz) : Rect2(pos, sz);
-					r_gx.draw_textured_rect_2d(rect, _ensure_gx_texture(tex, r_gx), Rect2(0, 0, 1, 1), asp->get_modulate());
+					uint64_t tkey = _ensure_gx_texture(tex, r_gx);
+					if (tkey != 0) {
+						r_gx.draw_textured_rect_2d(rect, tkey, Rect2(0, 0, 1, 1), asp->get_modulate() * asp->get_self_modulate());
+					}
 				}
 			}
 		}
@@ -938,8 +1028,14 @@ static void _render_live_2d(Node *p_node, GXRendererWii &r_gx, bool p_ir_valid, 
 			Color def_bg = hovered ? Color(0.24f, 0.44f, 0.72f, 0.95f) : Color(0.16f, 0.19f, 0.25f, 0.92f);
 			_draw_stylebox_or_default(r_gx, btn, hovered ? SNAME("hover") : SNAME("normal"), rect, def_bg, Color(0.32f, 0.36f, 0.45f, 0.9f), true);
 			Color fc = btn->get_theme_color(SNAME("font_color"), SNAME("Button")) * btn->get_modulate();
+			if (btn->is_disabled()) {
+				fc.a *= 0.5f;
+			}
 			int fsz = MAX(10, btn->get_theme_font_size(SNAME("font_size")));
-			_draw_real_font_text(r_gx, btn->get_theme_font(SNAME("font")), fsz, rect.position + Vector2(8, MAX(4.0f, (rect.size.y - (float)fsz) * 0.5f)), btn->get_text(), fc);
+			Ref<Font> fnt = btn->get_theme_font(SNAME("font"));
+			float tw = _measure_real_font_width(fnt, fsz, btn->get_text());
+			float tx = rect.position.x + MAX(8.0f, (rect.size.x - tw) * 0.5f);
+			_draw_real_font_text(r_gx, fnt, fsz, Vector2(tx, rect.position.y + MAX(4.0f, (rect.size.y - (float)fsz) * 0.5f)), btn->get_text(), fc);
 			if (hovered && p_a_just_pressed && !btn->is_disabled()) {
 				btn->emit_signal("pressed");
 			}
@@ -950,19 +1046,43 @@ static void _render_live_2d(Node *p_node, GXRendererWii &r_gx, bool p_ir_valid, 
 			float sc = CLAMP(lbl->get_screen_transform().columns[1].length(), 0.45f, 2.0f);
 			int fsz = MAX(10, (int)Math::round((float)lbl->get_theme_font_size(SNAME("font_size")) * sc));
 			Color fc = lbl->get_theme_color(SNAME("font_color"), SNAME("Label")) * lbl->get_modulate();
-			_draw_real_font_text(r_gx, lbl->get_theme_font(SNAME("font")), fsz, rect.position + Vector2(2, 2), lbl->get_text(), fc);
+			Ref<Font> fnt = lbl->get_theme_font(SNAME("font"));
+			float tx = rect.position.x + 2.0f;
+			float ty = rect.position.y + 2.0f;
+			HorizontalAlignment ha = lbl->get_horizontal_alignment();
+			if (ha == HORIZONTAL_ALIGNMENT_CENTER || ha == HORIZONTAL_ALIGNMENT_RIGHT) {
+				float tw = _measure_real_font_width(fnt, fsz, lbl->get_text());
+				if (ha == HORIZONTAL_ALIGNMENT_CENTER) {
+					tx = rect.position.x + MAX(0.0f, (rect.size.x - tw) * 0.5f);
+				} else {
+					tx = rect.position.x + MAX(0.0f, rect.size.x - tw - 2.0f);
+				}
+			}
+			VerticalAlignment va = lbl->get_vertical_alignment();
+			if (va == VERTICAL_ALIGNMENT_CENTER) {
+				ty = rect.position.y + MAX(0.0f, (rect.size.y - (float)fsz) * 0.5f);
+			} else if (va == VERTICAL_ALIGNMENT_BOTTOM) {
+				ty = rect.position.y + MAX(0.0f, rect.size.y - (float)fsz - 2.0f);
+			}
+			_draw_real_font_text(r_gx, fnt, fsz, Vector2(tx, ty), lbl->get_text(), fc);
 		}
 	} else if (ProgressBar *pb = Object::cast_to<ProgressBar>(p_node)) {
 		if (pb->is_visible_in_tree()) {
 			Rect2 rect = _ctrl_screen_rect(pb);
-			_draw_stylebox_or_default(r_gx, pb, SNAME("background"), rect, Color(0.12f, 0.14f, 0.18f, 0.9f), Color(0.28f, 0.32f, 0.40f, 0.9f), true);
+			_draw_stylebox_or_default(r_gx, pb, SNAME("background"), rect, Color(0.12f, 0.14f, 0.18f, 0.9f), Color(0.28f, 0.32f, 0.40f, 0.9f), false);
 			double span = pb->get_max() - pb->get_min();
 			float ratio = span > 0.0001 ? CLAMP((float)((pb->get_value() - pb->get_min()) / span), 0.0f, 1.0f) : 0.0f;
-			_draw_stylebox_or_default(r_gx, pb, SNAME("fill"), Rect2(rect.position, Vector2(rect.size.x * ratio, rect.size.y)), Color(0.22f, 0.68f, 0.96f, 1.0f), Color(0, 0, 0, 0), false);
+			if (ratio > 0.001f) {
+				_draw_stylebox_or_default(r_gx, pb, SNAME("fill"), Rect2(rect.position, Vector2(rect.size.x * ratio, rect.size.y)), Color(0.22f, 0.68f, 0.96f, 1.0f), Color(0, 0, 0, 0), false);
+			}
 		}
 	} else if (Panel *pnl = Object::cast_to<Panel>(p_node)) {
 		if (pnl->is_visible_in_tree()) {
 			_draw_stylebox_or_default(r_gx, pnl, SNAME("panel"), _ctrl_screen_rect(pnl), Color(0.16f, 0.18f, 0.22f, 0.85f), Color(0.30f, 0.34f, 0.42f, 0.85f), false);
+		}
+	} else if (PanelContainer *pc = Object::cast_to<PanelContainer>(p_node)) {
+		if (pc->is_visible_in_tree()) {
+			_draw_stylebox_or_default(r_gx, pc, SNAME("panel"), _ctrl_screen_rect(pc), Color(0.16f, 0.18f, 0.22f, 0.85f), Color(0.30f, 0.34f, 0.42f, 0.85f), false);
 		}
 	}
 	for (int i = 0; i < p_node->get_child_count(); i++) {
@@ -1128,7 +1248,10 @@ void DisplayServerWii::swap_buffers() {
 					if (k == "enable_ir_pointer") {
 						WiiMote::get_singleton()->set_ir_cursor_visible(v == "true" || v == "1");
 					} else if (k == "widescreen_16_9") {
-						WiiMote::get_singleton()->set_widescreen(v == "true" || v == "1");
+						bool ws = (v == "true" || v == "1");
+						WiiMote::get_singleton()->set_widescreen(ws);
+						gx_renderer.set_widescreen(ws);
+						screen_size = ws ? Size2i(854, 480) : Size2i(640, 480);
 					} else if (k == "quality_preset") {
 						gx_renderer.set_quality_preset((GXRendererWii::QualityPreset)CLAMP(v.to_int(), 0, 2));
 					}
@@ -1140,6 +1263,9 @@ void DisplayServerWii::swap_buffers() {
 	SceneTree *tree = SceneTree::get_singleton();
 	if (tree && tree->get_root()) {
 		Window *root = tree->get_root();
+		if (root->get_size() != screen_size) {
+			root->set_size(screen_size);
+		}
 
 		Vector<GXRendererWii::LightInfo> lights;
 		bool found_env = false;
@@ -1162,6 +1288,18 @@ void DisplayServerWii::swap_buffers() {
 		gx_renderer.begin_3d(cam_xform, fov, near_p, far_p, is_ortho, ortho_sz, keep_w);
 
 		// Godot 3-pass pipeline: 1) Opaque, 2) 3D Skybox, 3) Back-to-front Transparent
+		if (g_mesh_cache.size() > 96) {
+			g_mesh_cache.clear();
+		}
+		if (g_roughness_cache.size() > 128) {
+			g_roughness_cache.clear();
+		}
+		if (g_failed_textures.size() > 128) {
+			g_failed_textures.clear();
+		}
+		if (g_particle_start_time.size() > 128) {
+			g_particle_start_time.clear();
+		}
 		Vector<DrawItem3D> opaque_items;
 		Vector<DrawItem3D> transp_items;
 		_collect_3d_items(root, gx_renderer, cam_xform, opaque_items, transp_items);
@@ -1194,8 +1332,8 @@ void DisplayServerWii::swap_buffers() {
 		WiiMote *wm = WiiMote::get_singleton();
 		bool ir_valid = wm && wm->is_ir_valid(0);
 		Vector2 ir_pos = ir_valid ? wm->get_smoothed_ir_position(0) : Vector2();
-		bool a_pressed = wm && wm->is_button_just_pressed(0, WiiMote::BUTTON_A);
-		bool b_pressed = wm && wm->is_button_just_pressed(0, WiiMote::BUTTON_B);
+		bool a_pressed = wm && (wm->is_button_just_pressed(0, WiiMote::BUTTON_A) || wm->is_gc_button_just_pressed(0, WiiMote::GC_A));
+		bool b_pressed = wm && (wm->is_button_just_pressed(0, WiiMote::BUTTON_B) || wm->is_gc_button_just_pressed(0, WiiMote::GC_B));
 		bool osk_active = g_osk_target_id.is_valid();
 		_render_live_2d(root, gx_renderer, ir_valid, ir_pos, a_pressed, osk_active);
 		if (osk_active) {
@@ -1257,7 +1395,8 @@ DisplayServerWii::DisplayServerWii(const String &p_rendering_driver, DisplayServ
 		gx_renderer.set_clear_color(clear);
 	}
 
-	screen_size = Size2i(gx_renderer.get_config().width, gx_renderer.get_config().height);
+	bool ws = gx_renderer.get_config().widescreen_16_9;
+	screen_size = ws ? Size2i(854, 480) : Size2i(640, 480);
 	gx_renderer.begin_frame();
 	r_error = OK;
 }

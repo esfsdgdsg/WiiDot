@@ -232,14 +232,36 @@ bool GXRendererWii::upload_texture(uint64_t p_key, const Ref<Image> &p_image) {
 		return true;
 	}
 
-	Ref<Image> img = p_image->duplicate();
+	// Cap texture cache to prevent unbounded MEM2 growth from dynamically generated textures.
+	if (texture_cache.size() >= 96) {
+		for (auto it = texture_cache.begin(); it != texture_cache.end(); ) {
+			auto next = it;
+			++next;
+			if ((it->key & 0xF000000000000000ULL) != 0xF000000000000000ULL) {
+				if (it->value.buffer) {
+					free(it->value.buffer);
+				}
+				texture_cache.remove(it);
+			}
+			it = next;
+		}
+	}
+
+	bool is_font_atlas = (p_key & 0xF000000000000000ULL) == 0xF000000000000000ULL;
+	bool needs_mod = p_image->is_compressed() || p_image->get_format() != Image::FORMAT_RGBA8;
+	int max_dim = is_font_atlas ? 512 : (config.max_texture_size > 0 ? config.max_texture_size : 256);
+	int orig_w = p_image->get_width();
+	int orig_h = p_image->get_height();
+	if (orig_w > max_dim || orig_h > max_dim || (orig_w & 3) != 0 || (orig_h & 3) != 0) {
+		needs_mod = true;
+	}
+	Ref<Image> img = needs_mod ? Ref<Image>(p_image->duplicate()) : p_image;
 	if (img.is_null() || img->is_empty()) {
 		return false;
 	}
 	// grab <=256px mipmap from big compressed textures so bcdec doesn't nuke MEM1
 	bool was_compressed = img->is_compressed();
 	if (was_compressed) {
-		int max_dim = config.max_texture_size > 0 ? config.max_texture_size : 256;
 		if (img->get_width() > max_dim || img->get_height() > max_dim) {
 			if (img->has_mipmaps()) {
 				int mw = img->get_width();
@@ -278,7 +300,6 @@ bool GXRendererWii::upload_texture(uint64_t p_key, const Ref<Image> &p_image) {
 		return false;
 	}
 
-	int max_dim = config.max_texture_size > 0 ? config.max_texture_size : 256;
 	int w = img->get_width();
 	int h = img->get_height();
 	if (w > max_dim || h > max_dim) {
@@ -330,9 +351,10 @@ bool GXRendererWii::upload_texture(uint64_t p_key, const Ref<Image> &p_image) {
 	entry.height = h;
 #ifdef WII_ENABLED
 	DCFlushRange(dst, buf_size);
-	GX_InitTexObj(&entry.tex_obj, dst, (u16)w, (u16)h, GX_TF_RGBA8, GX_REPEAT, GX_REPEAT, GX_FALSE);
-	GX_InitTexObjFilterMode(&entry.tex_obj, config.nearest_filtering ? GX_NEAR : GX_LINEAR, config.nearest_filtering ? GX_NEAR : GX_LINEAR);
-	GX_InitTexObjMaxAniso(&entry.tex_obj, GX_ANISO_4);
+	u8 wrap = is_font_atlas ? GX_CLAMP : GX_REPEAT;
+	GX_InitTexObj(&entry.tex_obj, dst, (u16)w, (u16)h, GX_TF_RGBA8, wrap, wrap, GX_FALSE);
+	GX_InitTexObjFilterMode(&entry.tex_obj, (!is_font_atlas && config.nearest_filtering) ? GX_NEAR : GX_LINEAR, (!is_font_atlas && config.nearest_filtering) ? GX_NEAR : GX_LINEAR);
+	GX_InitTexObjMaxAniso(&entry.tex_obj, is_font_atlas ? GX_ANISO_1 : GX_ANISO_4);
 	GX_InitTexObj(&entry.tex_obj_near, dst, (u16)w, (u16)h, GX_TF_RGBA8, GX_REPEAT, GX_REPEAT, GX_FALSE);
 	GX_InitTexObjFilterMode(&entry.tex_obj_near, GX_NEAR, GX_NEAR);
 #endif
@@ -750,9 +772,6 @@ void GXRendererWii::draw_skybox() {
 void GXRendererWii::_submit_verts(const Vector<Vertex3D> &p_vertices, const MaterialState &p_mat) {
 #ifdef WII_ENABLED
 	Color alb = _adjust_color(p_mat.albedo);
-	if (p_mat.unshaded) {
-		alb = _apply_tonemap_srgb(p_mat.albedo);
-	}
 	bool has_uv_xform = (p_mat.uv_scale != Vector2(1.0f, 1.0f) || p_mat.uv_offset != Vector2(0.0f, 0.0f));
 
 	const int max_batch = 60000;
@@ -811,8 +830,11 @@ void GXRendererWii::draw_mesh_3d(const Transform3D &p_model_transform, const Vec
 	}
 	GX_SetCullMode(gx_cull);
 
-	// Per-material fog override
-	if (p_mat.disable_fog && config.enable_fog) {
+	bool has_emission = (p_mat.emission.r > 0.005f || p_mat.emission.g > 0.005f || p_mat.emission.b > 0.005f);
+	bool strong_neon = (p_mat.emission.r > 0.35f || p_mat.emission.g > 0.35f || p_mat.emission.b > 0.35f);
+
+	// Per-material fog override (keep strong neon emission vibrant instead of washed out by dark fog)
+	if ((p_mat.disable_fog || strong_neon) && config.enable_fog) {
 		GXColor zero = { 0, 0, 0, 0 };
 		GX_SetFog(GX_FOG_NONE, 0.0f, 1.0f, cam_near, cam_far, zero);
 	} else if (config.enable_fog) {
@@ -866,20 +888,20 @@ void GXRendererWii::draw_mesh_3d(const Transform3D &p_model_transform, const Vec
 		stages = 2;
 	}
 
-	bool has_emission = (p_mat.emission.r > 0.005f || p_mat.emission.g > 0.005f || p_mat.emission.b > 0.005f);
 	if (has_emission) {
 		u8 em_stage = (stages == 2) ? GX_TEVSTAGE2 : GX_TEVSTAGE1;
-		Color em = _apply_tonemap_srgb(p_mat.emission);
 		GXColor kcol = {
-			(u8)(CLAMP(em.r, 0.0f, 1.0f) * 255.0f),
-			(u8)(CLAMP(em.g, 0.0f, 1.0f) * 255.0f),
-			(u8)(CLAMP(em.b, 0.0f, 1.0f) * 255.0f),
+			(u8)(CLAMP(p_mat.emission.r, 0.0f, 1.0f) * 255.0f),
+			(u8)(CLAMP(p_mat.emission.g, 0.0f, 1.0f) * 255.0f),
+			(u8)(CLAMP(p_mat.emission.b, 0.0f, 1.0f) * 255.0f),
 			0
 		};
 		GX_SetTevKColor(GX_KCOLOR0, kcol);
 		GX_SetTevKColorSel(em_stage, GX_TEV_KCSEL_K0);
+		GX_SetTevKAlphaSel(em_stage, GX_TEV_KASEL_1);
+		GX_SetTevSwapMode(em_stage, GX_TEV_SWAP0, GX_TEV_SWAP0);
 		GX_SetTevOrder(em_stage, GX_TEXCOORDNULL, GX_TEXMAP_NULL, GX_COLORNULL);
-		GX_SetTevColorIn(em_stage, GX_CC_ZERO, GX_CC_KONST, GX_CC_ONE, GX_CC_CPREV);
+		GX_SetTevColorIn(em_stage, GX_CC_KONST, GX_CC_ZERO, GX_CC_ZERO, GX_CC_CPREV);
 		GX_SetTevColorOp(em_stage, GX_TEV_ADD, GX_TB_ZERO, GX_CS_SCALE_1, GX_TRUE, GX_TEVPREV);
 		GX_SetTevAlphaIn(em_stage, GX_CA_ZERO, GX_CA_ZERO, GX_CA_ZERO, GX_CA_APREV);
 		GX_SetTevAlphaOp(em_stage, GX_TEV_ADD, GX_TB_ZERO, GX_CS_SCALE_1, GX_TRUE, GX_TEVPREV);
@@ -937,6 +959,9 @@ void GXRendererWii::begin_2d() {
 		return;
 	}
 #ifdef WII_ENABLED
+	// Use 854x480 logical 2D space in 16:9 anamorphic mode so UI/text have 1:1 square pixels on widescreen displays.
+	f32 ortho_w = config.widescreen_16_9 ? 854.0f : 640.0f;
+	guOrtho(projection_2d, 0.0f, 480.0f, 0.0f, ortho_w, -1.0f, 1.0f);
 	GX_LoadProjectionMtx(projection_2d, GX_ORTHOGRAPHIC);
 	Mtx ident;
 	guMtxIdentity(ident);
@@ -967,6 +992,72 @@ void GXRendererWii::draw_rect_outline_2d(const Rect2 &p_rect, const Color &p_col
 	draw_quad_2d(Rect2(p_rect.position.x, p_rect.position.y + p_rect.size.y - w, p_rect.size.x, w), Rect2(0, 0, 1, 1), p_color);
 	draw_quad_2d(Rect2(p_rect.position.x, p_rect.position.y, w, p_rect.size.y), Rect2(0, 0, 1, 1), p_color);
 	draw_quad_2d(Rect2(p_rect.position.x + p_rect.size.x - w, p_rect.position.y, w, p_rect.size.y), Rect2(0, 0, 1, 1), p_color);
+}
+
+static Vector<Vector2> _build_rounded_ring(const Rect2 &p_rect, float p_radius) {
+	Vector<Vector2> ring;
+	float r = CLAMP(p_radius, 0.0f, MIN(p_rect.size.x, p_rect.size.y) * 0.5f);
+	float x0 = p_rect.position.x;
+	float y0 = p_rect.position.y;
+	float x1 = x0 + p_rect.size.x;
+	float y1 = y0 + p_rect.size.y;
+	const int segs = 5;
+	Vector2 centers[4] = {
+		Vector2(x1 - r, y0 + r),
+		Vector2(x1 - r, y1 - r),
+		Vector2(x0 + r, y1 - r),
+		Vector2(x0 + r, y0 + r),
+	};
+	float start_ang[4] = { -Math::PI * 0.5f, 0.0f, Math::PI * 0.5f, Math::PI };
+	for (int c = 0; c < 4; c++) {
+		for (int s = 0; s <= segs; s++) {
+			float a = start_ang[c] + (Math::PI * 0.5f) * ((float)s / (float)segs);
+			ring.push_back(centers[c] + Vector2(Math::cos(a) * r, Math::sin(a) * r));
+		}
+	}
+	return ring;
+}
+
+void GXRendererWii::draw_rounded_rect_2d(const Rect2 &p_rect, const Color &p_color, float p_radius) {
+	if (p_radius <= 1.0f) {
+		draw_rect_2d(p_rect, p_color);
+		return;
+	}
+	Vector<Vector2> ring = _build_rounded_ring(p_rect, p_radius);
+	Vector2 center = p_rect.position + p_rect.size * 0.5f;
+	Vector<Vector2> tris;
+	int n = ring.size();
+	tris.resize(n * 3);
+	for (int i = 0; i < n; i++) {
+		tris.write[i * 3 + 0] = center;
+		tris.write[i * 3 + 1] = ring[i];
+		tris.write[i * 3 + 2] = ring[(i + 1) % n];
+	}
+	draw_triangles_2d(tris, p_color);
+}
+
+void GXRendererWii::draw_rounded_rect_outline_2d(const Rect2 &p_rect, const Color &p_color, float p_width, float p_radius) {
+	if (p_radius <= 1.0f) {
+		draw_rect_outline_2d(p_rect, p_color, p_width);
+		return;
+	}
+	float w = MAX(1.0f, p_width);
+	Vector<Vector2> outer = _build_rounded_ring(p_rect, p_radius);
+	Rect2 inner_rect(p_rect.position + Vector2(w, w), Vector2(MAX(1.0f, p_rect.size.x - w * 2.0f), MAX(1.0f, p_rect.size.y - w * 2.0f)));
+	Vector<Vector2> inner = _build_rounded_ring(inner_rect, MAX(0.0f, p_radius - w));
+	int n = MIN(outer.size(), inner.size());
+	Vector<Vector2> tris;
+	tris.resize(n * 6);
+	for (int i = 0; i < n; i++) {
+		int j = (i + 1) % n;
+		tris.write[i * 6 + 0] = outer[i];
+		tris.write[i * 6 + 1] = outer[j];
+		tris.write[i * 6 + 2] = inner[j];
+		tris.write[i * 6 + 3] = outer[i];
+		tris.write[i * 6 + 4] = inner[j];
+		tris.write[i * 6 + 5] = inner[i];
+	}
+	draw_triangles_2d(tris, p_color);
 }
 
 void GXRendererWii::draw_triangles_2d(const Vector<Vector2> &p_points, const Color &p_color) {
