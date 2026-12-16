@@ -1444,6 +1444,7 @@ Array RenderingServer::_get_array_from_surface(uint64_t p_format, Vector<uint8_t
 
 					{
 						Vector3 *w = arr_3d.ptrw();
+						ERR_FAIL_NULL_V(w, Array());
 
 						if (p_format & RSE::ARRAY_FLAG_COMPRESS_ATTRIBUTES) {
 							// We only have vertices to read, so just read them and skip everything else.
@@ -1464,6 +1465,7 @@ Array RenderingServer::_get_array_from_surface(uint64_t p_format, Vector<uint8_t
 							Vector<float> tangents;
 							tangents.resize(p_vertex_len * 4);
 							float *tangentsw = tangents.ptrw();
+							ERR_FAIL_COND_V(!normalsw || !tangentsw, Array());
 
 							for (int j = 0; j < p_vertex_len; j++) {
 								const uint16_t *n = reinterpret_cast<const uint16_t *>(&r[j * normal_elem_size + offsets[RSE::ARRAY_NORMAL]]);
