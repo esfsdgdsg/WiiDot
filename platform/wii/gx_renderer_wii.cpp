@@ -317,29 +317,56 @@ bool GXRendererWii::upload_texture(uint64_t p_key, const Ref<Image> &p_image) {
 		img->resize(w, h, Image::INTERPOLATE_BILINEAR);
 	}
 
-	size_t buf_size = (size_t)w * (size_t)h * 4;
+	const uint8_t *src = img->get_data().ptr();
+	bool is_opaque = !is_font_atlas;
+	if (is_opaque) {
+		size_t npix = (size_t)w * (size_t)h;
+		for (size_t pi = 0; pi < npix; pi++) {
+			if (src[pi * 4 + 3] < 250) {
+				is_opaque = false;
+				break;
+			}
+		}
+	}
+
+	size_t buf_size = is_opaque ? ((size_t)w * (size_t)h * 2) : ((size_t)w * (size_t)h * 4);
 	uint8_t *dst = (uint8_t *)memalign(WII_DMA_ALIGN, buf_size);
 	if (!dst) {
 		return false;
 	}
 
-	// Exact sRGB bytes into Wii GX_TF_RGBA8 4x4 tiles (32B AR + 32B GB)
-	const uint8_t *src = img->get_data().ptr();
 	uint8_t *out = dst;
-	for (int by = 0; by < h; by += 4) {
-		for (int bx = 0; bx < w; bx += 4) {
-			for (int y = 0; y < 4; y++) {
-				for (int x = 0; x < 4; x++) {
-					const uint8_t *px = src + (((by + y) * w + (bx + x)) * 4);
-					*out++ = px[3]; // A
-					*out++ = px[0]; // R
+	if (is_opaque) {
+		// Opaque textures use GX_TF_RGB565 (2B/pixel = 50% less MEM2 than RGBA8)
+		for (int by = 0; by < h; by += 4) {
+			for (int bx = 0; bx < w; bx += 4) {
+				for (int y = 0; y < 4; y++) {
+					for (int x = 0; x < 4; x++) {
+						const uint8_t *px = src + (((by + y) * w + (bx + x)) * 4);
+						uint16_t c565 = (uint16_t)(((px[0] & 0xF8) << 8) | ((px[1] & 0xFC) << 3) | (px[2] >> 3));
+						*out++ = (uint8_t)(c565 >> 8);
+						*out++ = (uint8_t)(c565 & 0xFF);
+					}
 				}
 			}
-			for (int y = 0; y < 4; y++) {
-				for (int x = 0; x < 4; x++) {
-					const uint8_t *px = src + (((by + y) * w + (bx + x)) * 4);
-					*out++ = px[1]; // G
-					*out++ = px[2]; // B
+		}
+	} else {
+		// Transparent/font textures use GX_TF_RGBA8 4x4 tiles (32B AR + 32B GB)
+		for (int by = 0; by < h; by += 4) {
+			for (int bx = 0; bx < w; bx += 4) {
+				for (int y = 0; y < 4; y++) {
+					for (int x = 0; x < 4; x++) {
+						const uint8_t *px = src + (((by + y) * w + (bx + x)) * 4);
+						*out++ = px[3]; // A
+						*out++ = px[0]; // R
+					}
+				}
+				for (int y = 0; y < 4; y++) {
+					for (int x = 0; x < 4; x++) {
+						const uint8_t *px = src + (((by + y) * w + (bx + x)) * 4);
+						*out++ = px[1]; // G
+						*out++ = px[2]; // B
+					}
 				}
 			}
 		}
@@ -352,10 +379,11 @@ bool GXRendererWii::upload_texture(uint64_t p_key, const Ref<Image> &p_image) {
 #ifdef WII_ENABLED
 	DCFlushRange(dst, buf_size);
 	u8 wrap = is_font_atlas ? GX_CLAMP : GX_REPEAT;
-	GX_InitTexObj(&entry.tex_obj, dst, (u16)w, (u16)h, GX_TF_RGBA8, wrap, wrap, GX_FALSE);
+	u8 gx_fmt = is_opaque ? GX_TF_RGB565 : GX_TF_RGBA8;
+	GX_InitTexObj(&entry.tex_obj, dst, (u16)w, (u16)h, gx_fmt, wrap, wrap, GX_FALSE);
 	GX_InitTexObjFilterMode(&entry.tex_obj, (!is_font_atlas && config.nearest_filtering) ? GX_NEAR : GX_LINEAR, (!is_font_atlas && config.nearest_filtering) ? GX_NEAR : GX_LINEAR);
 	GX_InitTexObjMaxAniso(&entry.tex_obj, is_font_atlas ? GX_ANISO_1 : GX_ANISO_4);
-	GX_InitTexObj(&entry.tex_obj_near, dst, (u16)w, (u16)h, GX_TF_RGBA8, GX_REPEAT, GX_REPEAT, GX_FALSE);
+	GX_InitTexObj(&entry.tex_obj_near, dst, (u16)w, (u16)h, gx_fmt, GX_REPEAT, GX_REPEAT, GX_FALSE);
 	GX_InitTexObjFilterMode(&entry.tex_obj_near, GX_NEAR, GX_NEAR);
 #endif
 	texture_cache[p_key] = entry;
