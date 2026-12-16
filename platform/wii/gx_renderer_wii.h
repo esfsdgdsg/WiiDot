@@ -240,6 +240,7 @@ public:
 	void draw_rounded_rect_outline_2d(const Rect2 &p_rect, const Color &p_color, float p_width, float p_radius);
 	void draw_triangles_2d(const Vector<Vector2> &p_points, const Color &p_color);
 	void draw_textured_rect_2d(const Rect2 &p_rect, uint64_t p_tex_key, const Rect2 &p_uv_rect, const Color &p_modulate);
+	void draw_textured_quad_2d(const Vector2 &p0, const Vector2 &p1, const Vector2 &p2, const Vector2 &p3, uint64_t p_tex_key, const Rect2 &p_uv_rect, const Color &p_modulate);
 	void draw_quad_2d(const Rect2 &p_rect, const Rect2 &p_uv_rect, const Color &p_modulate);
 	void draw_text_2d(const Vector2 &p_pos, const String &p_text, float p_scale, const Color &p_color);
 	void end_2d();

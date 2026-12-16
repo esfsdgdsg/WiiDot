@@ -974,7 +974,13 @@ static void _render_live_2d(Node *p_node, GXRendererWii &r_gx, bool p_ir_valid, 
 		if (tr->is_visible_in_tree() && tr->get_texture().is_valid()) {
 			uint64_t tkey = _ensure_gx_texture(tr->get_texture(), r_gx);
 			if (tkey != 0) {
-				r_gx.draw_textured_rect_2d(_ctrl_screen_rect(tr), tkey, Rect2(0, 0, 1, 1), tr->get_modulate() * tr->get_self_modulate());
+				Transform2D xf = tr->get_global_transform_with_canvas();
+				Vector2 sz = tr->get_size();
+				Vector2 p0 = xf.xform(Vector2(0, 0));
+				Vector2 p1 = xf.xform(Vector2(sz.x, 0));
+				Vector2 p2 = xf.xform(Vector2(sz.x, sz.y));
+				Vector2 p3 = xf.xform(Vector2(0, sz.y));
+				r_gx.draw_textured_quad_2d(p0, p1, p2, p3, tkey, Rect2(0, 0, 1, 1), tr->get_modulate() * tr->get_self_modulate());
 			}
 		}
 	} else if (Sprite2D *sp = Object::cast_to<Sprite2D>(p_node)) {
@@ -1119,8 +1125,69 @@ static void _render_live_2d(Node *p_node, GXRendererWii &r_gx, bool p_ir_valid, 
 	} else if (RichTextLabel *rtl = Object::cast_to<RichTextLabel>(p_node)) {
 		if (rtl->is_visible_in_tree()) {
 			Rect2 rect = _ctrl_screen_rect(rtl);
-			Color fc = rtl->get_theme_color(SNAME("default_color"), SNAME("RichTextLabel")) * rtl->get_modulate();
-			_draw_real_font_text(r_gx, rtl->get_theme_font(SNAME("normal_font")), rtl->get_theme_font_size(SNAME("normal_font_size")), rect.position + Vector2(2, 2), rtl->get_parsed_text(), fc);
+			Color base_fc = rtl->get_theme_color(SNAME("default_color"), SNAME("RichTextLabel")) * rtl->get_modulate();
+			Ref<Font> font = rtl->get_theme_font(SNAME("normal_font"));
+			int fsz = rtl->get_theme_font_size(SNAME("normal_font_size"));
+			if (fsz <= 0) fsz = 16;
+			float line_h = (font.is_valid() ? font->get_height(fsz) : (float)fsz) + 2.0f;
+			String raw = rtl->is_using_bbcode() ? rtl->get_text() : rtl->get_parsed_text();
+			Vector<String> lines = raw.split("\n");
+			Color cur_col = base_fc;
+			bool centered = false;
+			for (int li = 0; li < lines.size(); li++) {
+				String line = lines[li];
+				// Parse inline [color=...], [/color], [center], [/center] spans
+				Vector<String> segs;
+				Vector<Color> cols;
+				String cur;
+				int pos = 0;
+				while (pos < line.length()) {
+					if (rtl->is_using_bbcode() && line[pos] == '[') {
+						int close = line.find("]", pos + 1);
+						if (close > pos) {
+							if (!cur.is_empty()) {
+								segs.push_back(cur);
+								cols.push_back(cur_col);
+								cur = String();
+							}
+							String tag = line.substr(pos + 1, close - pos - 1).strip_edges();
+							if (tag.begins_with("color=")) {
+								cur_col = Color::from_string(tag.substr(6).strip_edges(), base_fc) * rtl->get_modulate();
+							} else if (tag == "/color") {
+								cur_col = base_fc;
+							} else if (tag == "center") {
+								centered = true;
+							} else if (tag == "/center") {
+								centered = false;
+							}
+							pos = close + 1;
+							continue;
+						}
+					}
+					cur += line[pos];
+					pos++;
+				}
+				if (!cur.is_empty()) {
+					segs.push_back(cur);
+					cols.push_back(cur_col);
+				}
+				float total_w = 0.0f;
+				if (centered && font.is_valid()) {
+					for (int si = 0; si < segs.size(); si++) {
+						total_w += font->get_string_size(segs[si], HORIZONTAL_ALIGNMENT_LEFT, -1, fsz).x;
+					}
+				}
+				float x = rect.position.x + 2.0f + (centered ? MAX(0.0f, (rect.size.x - total_w) * 0.5f) : 0.0f);
+				float y = rect.position.y + 2.0f + li * line_h;
+				for (int si = 0; si < segs.size(); si++) {
+					_draw_real_font_text(r_gx, font, fsz, Vector2(x, y), segs[si], cols[si]);
+					if (font.is_valid()) {
+						x += font->get_string_size(segs[si], HORIZONTAL_ALIGNMENT_LEFT, -1, fsz).x;
+					} else {
+						x += segs[si].length() * (fsz * 0.55f);
+					}
+				}
+			}
 		}
 	} else if (NinePatchRect *np = Object::cast_to<NinePatchRect>(p_node)) {
 		if (np->is_visible_in_tree()) {

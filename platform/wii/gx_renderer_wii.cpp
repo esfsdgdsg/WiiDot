@@ -750,9 +750,9 @@ void GXRendererWii::draw_skybox() {
 			float t = CLAMP(Math::pow(1.0f + vy, inv_ground_curve), 0.0f, 1.0f);
 			c = sky_state.ground_bottom_color.lerp(sky_state.ground_horizon_color, t) * sky_state.ground_energy;
 		}
-		c = c * sky_state.energy_multiplier;
+		c = c.srgb_to_linear() * sky_state.energy_multiplier;
 		if (has_cover) {
-			c = c * sky_state.cover_modulate;
+			c = c * sky_state.cover_modulate.srgb_to_linear();
 		}
 		return _apply_tonemap_srgb(c);
 	};
@@ -1281,6 +1281,29 @@ void GXRendererWii::draw_triangles_2d(const Vector<Vector2> &p_points, const Col
 void GXRendererWii::draw_textured_rect_2d(const Rect2 &p_rect, uint64_t p_tex_key, const Rect2 &p_uv_rect, const Color &p_modulate) {
 	_bind_texture(p_tex_key);
 	draw_quad_2d(p_rect, p_uv_rect, p_modulate);
+}
+
+void GXRendererWii::draw_textured_quad_2d(const Vector2 &p0, const Vector2 &p1, const Vector2 &p2, const Vector2 &p3, uint64_t p_tex_key, const Rect2 &p_uv_rect, const Color &p_modulate) {
+	if (!config.enable_2d) {
+		return;
+	}
+#ifdef WII_ENABLED
+	_bind_texture(p_tex_key);
+	u8 r = (u8)(CLAMP(p_modulate.r, 0.0f, 1.0f) * 255.0f);
+	u8 g = (u8)(CLAMP(p_modulate.g, 0.0f, 1.0f) * 255.0f);
+	u8 b = (u8)(CLAMP(p_modulate.b, 0.0f, 1.0f) * 255.0f);
+	u8 a = (u8)(CLAMP(p_modulate.a, 0.0f, 1.0f) * 255.0f);
+	f32 u0 = p_uv_rect.position.x;
+	f32 v0 = p_uv_rect.position.y;
+	f32 u1 = u0 + p_uv_rect.size.x;
+	f32 v1 = v0 + p_uv_rect.size.y;
+	GX_Begin(GX_QUADS, GX_VTXFMT0, 4);
+	GX_Position3f32(p0.x, p0.y, 0.0f); GX_Normal3f32(0, 0, 1); GX_Color4u8(r, g, b, a); GX_TexCoord2f32(u0, v0);
+	GX_Position3f32(p1.x, p1.y, 0.0f); GX_Normal3f32(0, 0, 1); GX_Color4u8(r, g, b, a); GX_TexCoord2f32(u1, v0);
+	GX_Position3f32(p2.x, p2.y, 0.0f); GX_Normal3f32(0, 0, 1); GX_Color4u8(r, g, b, a); GX_TexCoord2f32(u1, v1);
+	GX_Position3f32(p3.x, p3.y, 0.0f); GX_Normal3f32(0, 0, 1); GX_Color4u8(r, g, b, a); GX_TexCoord2f32(u0, v1);
+	GX_End();
+#endif
 }
 
 void GXRendererWii::draw_quad_2d(const Rect2 &p_rect, const Rect2 &p_uv_rect, const Color &p_modulate) {
