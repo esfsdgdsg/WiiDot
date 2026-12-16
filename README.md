@@ -56,5 +56,17 @@ Download the latest **WiiDot Editor and Export Templates** `.zip` file from the 
 
 ## License
 
-- **WiiDot:** Copyright © 2026 WiiDev87 – All Rights Reserved. You maintain ownership of any games that you develop using WiiDot.
-- **Godot Engine:** Based on Godot Engine (`4.9-dev`), licensed under the MIT license (Copyright © 2014–present Godot Engine contributors; Copyright © 2007–2014 Juan Linietsky, Ariel Manzur).
+WiiDot is built on [Godot Engine](https://github.com/godotengine/godot) 4.9-dev,
+licensed under the MIT License (Copyright © 2014–present Godot Engine
+contributors; Copyright © 2007–2014 Juan Linietsky, Ariel Manzur). Godot's
+original copyright notice is preserved in `COPYRIGHT.txt` and its license text
+in `LICENSE.txt`.
+
+WiiDot's own additions — the `platform/wii` backend, the Wii export pipeline,
+and the WiiMote singleton — are released under the same MIT License
+(Copyright © 2026 WiiDev87).
+
+You own every game you make with WiiDot, and you can ship it commercially with
+no attribution requirement, no royalties, and no strings.
+
+The WiiDot name and logo are reserved; forks should use a different name.
