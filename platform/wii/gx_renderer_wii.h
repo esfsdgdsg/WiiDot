@@ -148,6 +148,8 @@ public:
 		bool use_vertex_color = false;
 		Vector2 uv_scale = Vector2(1.0f, 1.0f);
 		Vector2 uv_offset = Vector2(0.0f, 0.0f);
+		bool uv1_triplanar = false;
+		bool uv1_world_triplanar = false;
 		int cull_mode = 0; // 0=BACK, 1=FRONT, 2=NONE
 	};
 
@@ -198,6 +200,7 @@ private:
 	Color _apply_tonemap_srgb(const Color &p_linear_or_hdr) const;
 	Color _adjust_color(const Color &p_srgb) const;
 	void _submit_verts(const Vector<Vertex3D> &p_vertices, const MaterialState &p_mat);
+	Transform3D current_model_xform;
 
 public:
 	GXRendererWii() = default;

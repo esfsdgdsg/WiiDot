@@ -812,7 +812,7 @@ void GXRendererWii::_submit_verts(const Vector<Vertex3D> &p_vertices, const Mate
 	for (int offset = 0; offset < total; offset += max_batch) {
 		int count = MIN(max_batch, total - offset);
 		GX_Begin(GX_TRIANGLES, GX_VTXFMT0, (u16)count);
-		if (!p_mat.use_vertex_color && !has_uv_xform) {
+		if (!p_mat.use_vertex_color && !has_uv_xform && !p_mat.uv1_triplanar) {
 			for (int i = offset; i < offset + count; i++) {
 				const Vertex3D &v = vp[i];
 				GX_Position3f32(v.position.x, v.position.y, v.position.z);
@@ -823,8 +823,25 @@ void GXRendererWii::_submit_verts(const Vector<Vertex3D> &p_vertices, const Mate
 		} else {
 			for (int i = offset; i < offset + count; i++) {
 				const Vertex3D &v = vp[i];
-				float tu = has_uv_xform ? (v.uv.x * p_mat.uv_scale.x + p_mat.uv_offset.x) : v.uv.x;
-				float tv = has_uv_xform ? (v.uv.y * p_mat.uv_scale.y + p_mat.uv_offset.y) : v.uv.y;
+				float tu, tv;
+				if (p_mat.uv1_triplanar) {
+					Vector3 tp = p_mat.uv1_world_triplanar ? current_model_xform.xform(v.position) : v.position;
+					Vector3 tn = p_mat.uv1_world_triplanar ? current_model_xform.basis.xform(v.normal) : v.normal;
+					float ax = Math::abs(tn.x), ay = Math::abs(tn.y), az = Math::abs(tn.z);
+					if (ay >= ax && ay >= az) {
+						tu = tp.x * p_mat.uv_scale.x + p_mat.uv_offset.x;
+						tv = tp.z * p_mat.uv_scale.y + p_mat.uv_offset.y;
+					} else if (ax >= az) {
+						tu = tp.z * p_mat.uv_scale.x + p_mat.uv_offset.x;
+						tv = -tp.y * p_mat.uv_scale.y + p_mat.uv_offset.y;
+					} else {
+						tu = tp.x * p_mat.uv_scale.x + p_mat.uv_offset.x;
+						tv = -tp.y * p_mat.uv_scale.y + p_mat.uv_offset.y;
+					}
+				} else {
+					tu = has_uv_xform ? (v.uv.x * p_mat.uv_scale.x + p_mat.uv_offset.x) : v.uv.x;
+					tv = has_uv_xform ? (v.uv.y * p_mat.uv_scale.y + p_mat.uv_offset.y) : v.uv.y;
+				}
 				GX_Position3f32(v.position.x, v.position.y, v.position.z);
 				GX_Normal3f32(v.normal.x, v.normal.y, v.normal.z);
 				if (p_mat.use_vertex_color) {
@@ -980,6 +997,7 @@ void GXRendererWii::draw_mesh_3d(const Transform3D &p_model_transform, const Vec
 	if (!config.enable_3d || p_vertices.is_empty()) {
 		return;
 	}
+	current_model_xform = p_model_transform;
 #ifdef WII_ENABLED
 	Mtx model, mv;
 	const Basis &b = p_model_transform.basis;

@@ -501,6 +501,8 @@ static void _extract_material(const Ref<Material> &p_mat, GXRendererWii::Materia
 		Vector3 uvo = bm->get_uv1_offset();
 		r_ms.uv_scale = Vector2(uvs.x, uvs.y);
 		r_ms.uv_offset = Vector2(uvo.x, uvo.y);
+		r_ms.uv1_triplanar = bm->get_flag(BaseMaterial3D::FLAG_UV1_USE_TRIPLANAR);
+		r_ms.uv1_world_triplanar = bm->get_flag(BaseMaterial3D::FLAG_UV1_USE_WORLD_TRIPLANAR);
 		BaseMaterial3D::TextureFilter tf = bm->get_texture_filter();
 		r_ms.nearest_filter = (tf == BaseMaterial3D::TEXTURE_FILTER_NEAREST || tf == BaseMaterial3D::TEXTURE_FILTER_NEAREST_WITH_MIPMAPS || tf == BaseMaterial3D::TEXTURE_FILTER_NEAREST_WITH_MIPMAPS_ANISOTROPIC);
 		r_ms.texture_key = _ensure_gx_texture(bm->get_texture(BaseMaterial3D::TEXTURE_ALBEDO), r_gx);
