@@ -518,6 +518,7 @@ static void _collect_3d_items(Node *p_node, GXRendererWii &r_gx, const Transform
 				Vector<Transform3D> bone_xforms;
 				int bcount = 0;
 				if (has_skin) {
+					skel->force_update_all_bone_transforms();
 					bcount = skin->get_bind_count();
 					bone_xforms.resize(bcount);
 					int skel_bones = skel->get_bone_count();
