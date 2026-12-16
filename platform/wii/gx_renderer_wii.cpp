@@ -593,13 +593,13 @@ void GXRendererWii::begin_frame() {
 
 void GXRendererWii::end_frame() {
 #ifdef WII_ENABLED
-	GX_DrawDone();
 	active_fb ^= 1;
 	GX_SetColorUpdate(GX_TRUE);
 	GX_SetZCompLoc(GX_TRUE);
 	GX_SetAlphaCompare(GX_ALWAYS, 0, GX_AOP_AND, GX_ALWAYS, 0);
 	GX_SetZMode(GX_TRUE, GX_LEQUAL, GX_TRUE);
 	GX_CopyDisp(xfb[active_fb], GX_TRUE);
+	GX_Flush();
 	VIDEO_SetNextFramebuffer(xfb[active_fb]);
 	VIDEO_Flush();
 	VIDEO_WaitVSync();
