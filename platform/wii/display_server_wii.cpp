@@ -228,6 +228,10 @@ struct DrawItem3D {
 	Transform3D xform;
 	const Vector<GXRendererWii::Vertex3D> *verts_ptr = nullptr;
 	Vector<GXRendererWii::Vertex3D> owned_verts;
+	Vector<Vector3> skinned_pos;
+	Vector<Vector3> skinned_norm;
+	const PackedVector2Array *skinned_uvs = nullptr;
+	const PackedInt32Array *skinned_indices = nullptr;
 	GXRendererWii::MaterialState mat;
 	float cam_dist_sq = 0.0f;
 };
@@ -555,85 +559,48 @@ static void _collect_3d_items(Node *p_node, GXRendererWii &r_gx, const Transform
 							int max_k = MIN(infl, 4);
 							const Transform3D *bx = bone_xforms.ptr();
 
-							// Skin each unique vertex once instead of per triangle index.
-							static Vector<Vector3> s_pos;
-							static Vector<Vector3> s_norm;
-							s_pos.resize(vcount);
-							s_norm.resize(vcount);
-							Vector3 *sp_out = s_pos.ptrw();
-							Vector3 *sn_out = s_norm.ptrw();
+							// Skin each unique vertex directly into item.skinned_pos / skinned_norm (zero owned_verts copy!).
+							item.skinned_pos.resize(vcount);
+							item.skinned_norm.resize(vcount);
+							Vector3 *sp_out = item.skinned_pos.ptrw();
+							Vector3 *sn_out = item.skinned_norm.ptrw();
 							if (sp_out && sn_out) {
-							for (int vi = 0; vi < vcount; vi++) {
-								const Vector3 &p = vp[vi];
-								Vector3 n = (np && vi < ncount) ? np[vi] : Vector3(0, 1, 0);
-								int base = vi * infl;
-								if (base < bsize && base < wsize) {
-									float w0 = wp[base];
-									int b0 = bp[base];
-									if (w0 >= 0.85f && b0 >= 0 && b0 < bcount) {
-										// Fast 1-bone path (most Mixamo vertices)
-										sp_out[vi] = bx[b0].xform(p);
-										sn_out[vi] = bx[b0].basis.xform(n);
-										continue;
-									}
-								}
-								Vector3 sp(0, 0, 0), sn(0, 0, 0);
-								float wsum = 0.0f;
-								for (int k = 0; k < max_k; k++) {
-									if (base + k >= bsize || base + k >= wsize) break;
-									float w = wp[base + k];
-									if (w > 0.01f) {
-										int b = bp[base + k];
-										if (b >= 0 && b < bcount) {
-											sp += bx[b].xform(p) * w;
-											sn += bx[b].basis.xform(n) * w;
-											wsum += w;
+								for (int vi = 0; vi < vcount; vi++) {
+									const Vector3 &p = vp[vi];
+									Vector3 n = (np && vi < ncount) ? np[vi] : Vector3(0, 1, 0);
+									int base = vi * infl;
+									if (base < bsize && base < wsize) {
+										float w0 = wp[base];
+										int b0 = bp[base];
+										if (w0 >= 0.85f && b0 >= 0 && b0 < bcount) {
+											sp_out[vi] = bx[b0].xform(p);
+											sn_out[vi] = bx[b0].basis.xform(n);
+											continue;
 										}
 									}
-								}
-								sp_out[vi] = (wsum > 0.01f) ? sp : p;
-								sn_out[vi] = (wsum > 0.01f) ? sn : n;
-							}
-
-							if (!cs->indices.is_empty()) {
-								int max_i = MIN((int)cs->indices.size(), 30000);
-								max_i -= (max_i % 3);
-								const int32_t *ip = cs->indices.ptr();
-								item.owned_verts.resize(max_i);
-								GXRendererWii::Vertex3D *dst = item.owned_verts.ptrw();
-								if (dst) {
-									int out_n = 0;
-									for (int i = 0; i < max_i; i += 3) {
-										int i0 = ip[i], i1 = ip[i + 1], i2 = ip[i + 2];
-										if ((unsigned)i0 < (unsigned)vcount && (unsigned)i1 < (unsigned)vcount && (unsigned)i2 < (unsigned)vcount) {
-											dst[out_n].position = sp_out[i0]; dst[out_n].normal = sn_out[i0]; dst[out_n].uv = (uvp && i0 < uvcount) ? uvp[i0] : Vector2(); dst[out_n].color = Color(1, 1, 1, 1); out_n++;
-											dst[out_n].position = sp_out[i1]; dst[out_n].normal = sn_out[i1]; dst[out_n].uv = (uvp && i1 < uvcount) ? uvp[i1] : Vector2(); dst[out_n].color = Color(1, 1, 1, 1); out_n++;
-											dst[out_n].position = sp_out[i2]; dst[out_n].normal = sn_out[i2]; dst[out_n].uv = (uvp && i2 < uvcount) ? uvp[i2] : Vector2(); dst[out_n].color = Color(1, 1, 1, 1); out_n++;
+									Vector3 sp(0, 0, 0), sn(0, 0, 0);
+									float wsum = 0.0f;
+									for (int k = 0; k < max_k; k++) {
+										if (base + k >= bsize || base + k >= wsize) break;
+										float w = wp[base + k];
+										if (w > 0.01f) {
+											int b = bp[base + k];
+											if (b >= 0 && b < bcount) {
+												sp += bx[b].xform(p) * w;
+												sn += bx[b].basis.xform(n) * w;
+												wsum += w;
+											}
 										}
 									}
-									item.owned_verts.resize(out_n);
-								} else {
-									item.owned_verts.clear();
+									sp_out[vi] = (wsum > 0.01f) ? sp : p;
+									sn_out[vi] = (wsum > 0.01f) ? sn : n;
 								}
-							} else {
-								int max_v = MIN(vcount, 30000);
-								max_v -= (max_v % 3);
-								item.owned_verts.resize(max_v);
-								GXRendererWii::Vertex3D *dst = item.owned_verts.ptrw();
-								if (dst) {
-									for (int i = 0; i < max_v; i++) {
-										dst[i].position = sp_out[i];
-										dst[i].normal = sn_out[i];
-										dst[i].uv = (uvp && i < uvcount) ? uvp[i] : Vector2();
-										dst[i].color = Color(1, 1, 1, 1);
-									}
-								} else {
-									item.owned_verts.clear();
-								}
-							}
-							}
-							if (!item.owned_verts.is_empty()) {
+								item.skinned_uvs = cs->uvs.is_empty() ? nullptr : &cs->uvs;
+								item.skinned_indices = cs->indices.is_empty() ? nullptr : &cs->indices;
 								did_skin = true;
+							} else {
+								item.skinned_pos.clear();
+								item.skinned_norm.clear();
 							}
 						}
 					}
@@ -1448,7 +1415,11 @@ void DisplayServerWii::swap_buffers() {
 
 			for (int i = 0; i < opaque_items.size(); i++) {
 				const DrawItem3D &it = opaque_items[i];
-				gx_renderer.draw_mesh_3d(it.xform, it.verts_ptr ? *it.verts_ptr : it.owned_verts, it.mat);
+				if (!it.skinned_pos.is_empty()) {
+					gx_renderer.draw_indexed_mesh_3d(it.xform, it.skinned_pos, it.skinned_norm, it.skinned_uvs, it.skinned_indices, it.mat);
+				} else {
+					gx_renderer.draw_mesh_3d(it.xform, it.verts_ptr ? *it.verts_ptr : it.owned_verts, it.mat);
+				}
 			}
 
 			gx_renderer.draw_skybox();
@@ -1465,7 +1436,11 @@ void DisplayServerWii::swap_buffers() {
 			}
 			for (int i = 0; i < transp_items.size(); i++) {
 				const DrawItem3D &it = transp_items[i];
-				gx_renderer.draw_mesh_3d(it.xform, it.verts_ptr ? *it.verts_ptr : it.owned_verts, it.mat);
+				if (!it.skinned_pos.is_empty()) {
+					gx_renderer.draw_indexed_mesh_3d(it.xform, it.skinned_pos, it.skinned_norm, it.skinned_uvs, it.skinned_indices, it.mat);
+				} else {
+					gx_renderer.draw_mesh_3d(it.xform, it.verts_ptr ? *it.verts_ptr : it.owned_verts, it.mat);
+				}
 			}
 
 			gx_renderer.end_3d();

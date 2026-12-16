@@ -227,6 +227,7 @@ public:
 	void begin_3d(const Transform3D &p_camera_transform, float p_fov_deg, float p_near, float p_far, bool p_ortho = false, float p_ortho_size = 10.0f, bool p_keep_width = false);
 	void draw_skybox();
 	void draw_mesh_3d(const Transform3D &p_model_transform, const Vector<Vertex3D> &p_vertices, const MaterialState &p_mat);
+	void draw_indexed_mesh_3d(const Transform3D &p_model_transform, const Vector<Vector3> &p_pos, const Vector<Vector3> &p_norm, const PackedVector2Array *p_uvs, const PackedInt32Array *p_indices, const MaterialState &p_mat);
 	void end_3d();
 
 	void begin_2d();

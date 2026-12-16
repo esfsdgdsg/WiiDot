@@ -798,6 +798,131 @@ void GXRendererWii::_submit_verts(const Vector<Vertex3D> &p_vertices, const Mate
 #endif
 }
 
+static void _submit_indexed_verts(const Vector<Vector3> &p_pos, const Vector<Vector3> &p_norm, const PackedVector2Array *p_uvs, const PackedInt32Array *p_indices, const GXRendererWii::MaterialState &p_mat) {
+#ifdef WII_ENABLED
+	int vcount = p_pos.size();
+	if (vcount == 0) {
+		return;
+	}
+	const Vector3 *pp = p_pos.ptr();
+	const Vector3 *np = (p_norm.size() == vcount) ? p_norm.ptr() : nullptr;
+	const Vector2 *uvp = (p_uvs && !p_uvs->is_empty()) ? p_uvs->ptr() : nullptr;
+	int uvcount = uvp ? p_uvs->size() : 0;
+
+	Color alb = p_mat.albedo;
+	u8 cr = (u8)(CLAMP(alb.r, 0.0f, 1.0f) * 255.0f);
+	u8 cg = (u8)(CLAMP(alb.g, 0.0f, 1.0f) * 255.0f);
+	u8 cb = (u8)(CLAMP(alb.b, 0.0f, 1.0f) * 255.0f);
+	u8 ca = (u8)(CLAMP(alb.a, 0.0f, 1.0f) * 255.0f);
+
+	const int max_batch = 60000;
+	if (p_indices && !p_indices->is_empty()) {
+		int total = (p_indices->size() / 3) * 3;
+		const int32_t *ip = p_indices->ptr();
+		for (int offset = 0; offset < total; offset += max_batch) {
+			int count = MIN(max_batch, total - offset);
+			GX_Begin(GX_TRIANGLES, GX_VTXFMT0, (u16)count);
+			for (int i = offset; i < offset + count; i++) {
+				int idx = ip[i];
+				if ((unsigned)idx >= (unsigned)vcount) idx = 0;
+				const Vector3 &p = pp[idx];
+				GX_Position3f32(p.x, p.y, p.z);
+				if (np) {
+					const Vector3 &n = np[idx];
+					GX_Normal3f32(n.x, n.y, n.z);
+				} else {
+					GX_Normal3f32(0.0f, 1.0f, 0.0f);
+				}
+				GX_Color4u8(cr, cg, cb, ca);
+				if (uvp && idx < uvcount) {
+					GX_TexCoord2f32(uvp[idx].x, uvp[idx].y);
+				} else {
+					GX_TexCoord2f32(0.0f, 0.0f);
+				}
+			}
+			GX_End();
+		}
+	} else {
+		int total = (vcount / 3) * 3;
+		for (int offset = 0; offset < total; offset += max_batch) {
+			int count = MIN(max_batch, total - offset);
+			GX_Begin(GX_TRIANGLES, GX_VTXFMT0, (u16)count);
+			for (int i = offset; i < offset + count; i++) {
+				const Vector3 &p = pp[i];
+				GX_Position3f32(p.x, p.y, p.z);
+				if (np) {
+					const Vector3 &n = np[i];
+					GX_Normal3f32(n.x, n.y, n.z);
+				} else {
+					GX_Normal3f32(0.0f, 1.0f, 0.0f);
+				}
+				GX_Color4u8(cr, cg, cb, ca);
+				if (uvp && i < uvcount) {
+					GX_TexCoord2f32(uvp[i].x, uvp[i].y);
+				} else {
+					GX_TexCoord2f32(0.0f, 0.0f);
+				}
+			}
+			GX_End();
+		}
+	}
+#endif
+}
+
+void GXRendererWii::draw_indexed_mesh_3d(const Transform3D &p_model_transform, const Vector<Vector3> &p_pos, const Vector<Vector3> &p_norm, const PackedVector2Array *p_uvs, const PackedInt32Array *p_indices, const MaterialState &p_mat) {
+	if (!config.enable_3d || p_pos.is_empty()) {
+		return;
+	}
+#ifdef WII_ENABLED
+	Mtx model, mv;
+	const Basis &b = p_model_transform.basis;
+	const Vector3 &o = p_model_transform.origin;
+	model[0][0] = b.rows[0][0]; model[0][1] = b.rows[0][1]; model[0][2] = b.rows[0][2]; model[0][3] = o.x;
+	model[1][0] = b.rows[1][0]; model[1][1] = b.rows[1][1]; model[1][2] = b.rows[1][2]; model[1][3] = o.y;
+	model[2][0] = b.rows[2][0]; model[2][1] = b.rows[2][1]; model[2][2] = b.rows[2][2]; model[2][3] = o.z;
+	guMtxConcat(view_matrix, model, mv);
+	GX_LoadPosMtxImm(mv, GX_PNMTX0);
+	Mtx nrm;
+	if (guMtxInvXpose(mv, nrm)) {
+		GX_LoadNrmMtxImm(nrm, GX_PNMTX0);
+	} else {
+		GX_LoadNrmMtxImm(mv, GX_PNMTX0);
+	}
+
+	if (p_mat.cull_mode == 0) {
+		GX_SetCullMode(GX_CULL_FRONT);
+	} else if (p_mat.cull_mode == 1) {
+		GX_SetCullMode(GX_CULL_BACK);
+	} else {
+		GX_SetCullMode(GX_CULL_NONE);
+	}
+	GX_SetZMode(GX_TRUE, GX_LEQUAL, p_mat.transparent ? GX_FALSE : GX_TRUE);
+	GX_SetBlendMode(GX_BM_NONE, GX_BL_ONE, GX_BL_ZERO, GX_LO_CLEAR);
+	GX_SetNumChans(1);
+	if (p_mat.unshaded || active_light_mask == 0) {
+		GX_SetChanCtrl(GX_COLOR0A0, GX_DISABLE, GX_SRC_REG, GX_SRC_VTX, GX_LIGHTNULL, GX_DF_NONE, GX_AF_NONE);
+	} else {
+		GX_SetChanCtrl(GX_COLOR0A0, GX_ENABLE, GX_SRC_REG, GX_SRC_VTX, active_light_mask, GX_DF_CLAMP, GX_AF_SPOT);
+	}
+	bool has_tex = (p_mat.texture_key != 0 && has_texture(p_mat.texture_key));
+	if (has_tex) {
+		_bind_texture(p_mat.texture_key);
+	}
+	GX_SetNumTevStages(1);
+	if (has_tex) {
+		GX_SetNumTexGens(1);
+		GX_SetTexCoordGen(GX_TEXCOORD0, GX_TG_MTX2x4, GX_TG_TEX0, GX_IDENTITY);
+		GX_SetTevOrder(GX_TEVSTAGE0, GX_TEXCOORD0, GX_TEXMAP0, GX_COLOR0A0);
+		GX_SetTevOp(GX_TEVSTAGE0, GX_MODULATE);
+	} else {
+		GX_SetNumTexGens(0);
+		GX_SetTevOrder(GX_TEVSTAGE0, GX_TEXCOORDNULL, GX_TEXMAP_NULL, GX_COLOR0A0);
+		GX_SetTevOp(GX_TEVSTAGE0, GX_PASSCLR);
+	}
+	_submit_indexed_verts(p_pos, p_norm, p_uvs, p_indices, p_mat);
+#endif
+}
+
 void GXRendererWii::draw_mesh_3d(const Transform3D &p_model_transform, const Vector<Vertex3D> &p_vertices, const MaterialState &p_mat) {
 	if (!config.enable_3d || p_vertices.is_empty()) {
 		return;
