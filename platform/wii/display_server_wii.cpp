@@ -1306,56 +1306,58 @@ void DisplayServerWii::swap_buffers() {
 		gx_renderer.set_lights(lights);
 
 		Camera3D *cam = root->get_camera_3d();
-		Transform3D cam_xform = cam ? cam->get_global_transform() : Transform3D(Basis(), Vector3(0, 1.5f, 5.0f));
-		float fov = cam ? cam->get_fov() : 75.0f;
-		float near_p = cam ? cam->get_near() : 0.05f;
-		float far_p = cam ? cam->get_far() : 4000.0f;
-		bool is_ortho = cam && (cam->get_projection() == Camera3D::PROJECTION_ORTHOGONAL);
-		float ortho_sz = cam ? cam->get_size() : 10.0f;
-		bool keep_w = cam && (cam->get_keep_aspect_mode() == Camera3D::KEEP_WIDTH);
+		if (cam) {
+			Transform3D cam_xform = cam->get_global_transform();
+			float fov = cam->get_fov();
+			float near_p = cam->get_near();
+			float far_p = cam->get_far();
+			bool is_ortho = (cam->get_projection() == Camera3D::PROJECTION_ORTHOGONAL);
+			float ortho_sz = cam->get_size();
+			bool keep_w = (cam->get_keep_aspect_mode() == Camera3D::KEEP_WIDTH);
 
-		gx_renderer.begin_3d(cam_xform, fov, near_p, far_p, is_ortho, ortho_sz, keep_w);
+			gx_renderer.begin_3d(cam_xform, fov, near_p, far_p, is_ortho, ortho_sz, keep_w);
 
-		// Godot 3-pass pipeline: 1) Opaque, 2) 3D Skybox, 3) Back-to-front Transparent
-		if (g_mesh_cache.size() > 96) {
-			g_mesh_cache.clear();
-		}
-		if (g_roughness_cache.size() > 128) {
-			g_roughness_cache.clear();
-		}
-		if (g_failed_textures.size() > 128) {
-			g_failed_textures.clear();
-		}
-		if (g_particle_start_time.size() > 128) {
-			g_particle_start_time.clear();
-		}
-		Vector<DrawItem3D> opaque_items;
-		Vector<DrawItem3D> transp_items;
-		_collect_3d_items(root, gx_renderer, cam_xform, opaque_items, transp_items);
-
-		for (int i = 0; i < opaque_items.size(); i++) {
-			const DrawItem3D &it = opaque_items[i];
-			gx_renderer.draw_mesh_3d(it.xform, it.verts_ptr ? *it.verts_ptr : it.owned_verts, it.mat);
-		}
-
-		gx_renderer.draw_skybox();
-
-		// Back-to-front sort for transparent objects
-		for (int i = 1; i < transp_items.size(); i++) {
-			DrawItem3D key = transp_items[i];
-			int j = i - 1;
-			while (j >= 0 && transp_items[j].cam_dist_sq < key.cam_dist_sq) {
-				transp_items.write[j + 1] = transp_items[j];
-				j--;
+			// Godot 3-pass pipeline: 1) Opaque, 2) 3D Skybox, 3) Back-to-front Transparent
+			if (g_mesh_cache.size() > 96) {
+				g_mesh_cache.clear();
 			}
-			transp_items.write[j + 1] = key;
-		}
-		for (int i = 0; i < transp_items.size(); i++) {
-			const DrawItem3D &it = transp_items[i];
-			gx_renderer.draw_mesh_3d(it.xform, it.verts_ptr ? *it.verts_ptr : it.owned_verts, it.mat);
-		}
+			if (g_roughness_cache.size() > 128) {
+				g_roughness_cache.clear();
+			}
+			if (g_failed_textures.size() > 128) {
+				g_failed_textures.clear();
+			}
+			if (g_particle_start_time.size() > 128) {
+				g_particle_start_time.clear();
+			}
+			Vector<DrawItem3D> opaque_items;
+			Vector<DrawItem3D> transp_items;
+			_collect_3d_items(root, gx_renderer, cam_xform, opaque_items, transp_items);
 
-		gx_renderer.end_3d();
+			for (int i = 0; i < opaque_items.size(); i++) {
+				const DrawItem3D &it = opaque_items[i];
+				gx_renderer.draw_mesh_3d(it.xform, it.verts_ptr ? *it.verts_ptr : it.owned_verts, it.mat);
+			}
+
+			gx_renderer.draw_skybox();
+
+			// Back-to-front sort for transparent objects
+			for (int i = 1; i < transp_items.size(); i++) {
+				DrawItem3D key = transp_items[i];
+				int j = i - 1;
+				while (j >= 0 && transp_items[j].cam_dist_sq < key.cam_dist_sq) {
+					transp_items.write[j + 1] = transp_items[j];
+					j--;
+				}
+				transp_items.write[j + 1] = key;
+			}
+			for (int i = 0; i < transp_items.size(); i++) {
+				const DrawItem3D &it = transp_items[i];
+				gx_renderer.draw_mesh_3d(it.xform, it.verts_ptr ? *it.verts_ptr : it.owned_verts, it.mat);
+			}
+
+			gx_renderer.end_3d();
+		}
 
 		gx_renderer.begin_2d();
 		WiiMote *wm = WiiMote::get_singleton();
