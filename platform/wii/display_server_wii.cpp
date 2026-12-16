@@ -150,6 +150,13 @@ static const CachedSkinSurface *_get_skin_surface(const Ref<Mesh> &p_mesh, int p
 						uint16_t v = (uint16_t)bw[bi];
 						bw[bi] = (int32_t)(((v & 0x00FFu) << 8) | ((v & 0xFF00u) >> 8));
 					}
+					int wsz = surf.weights.size();
+					float *ww = surf.weights.ptrw();
+					for (int wi = 0; wi < wsz; wi++) {
+						uint16_t raw = (uint16_t)(CLAMP(ww[wi], 0.0f, 1.0f) * 65535.0f + 0.5f);
+						uint16_t sw = (uint16_t)(((raw & 0x00FFu) << 8) | ((raw & 0xFF00u) >> 8));
+						ww[wi] = (float)sw / 65535.0f;
+					}
 				}
 			}
 			surf.infl = (surf.bones.size() == surf.verts.size() * 8) ? 8 : 4;
@@ -613,8 +620,8 @@ static void _collect_3d_items(Node *p_node, GXRendererWii &r_gx, const Transform
 											}
 										}
 									}
-									sp_out[vi] = (wsum > 0.01f) ? sp : p;
-									sn_out[vi] = (wsum > 0.01f) ? sn : n;
+									sp_out[vi] = (wsum > 0.01f) ? (sp / wsum) : p;
+									sn_out[vi] = (wsum > 0.01f) ? (sn / wsum) : n;
 								}
 								item.skinned_uvs = cs->uvs.is_empty() ? nullptr : &cs->uvs;
 								item.skinned_indices = cs->indices.is_empty() ? nullptr : &cs->indices;
