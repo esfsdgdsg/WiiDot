@@ -136,6 +136,7 @@ def configure(env: "SConsEnvironment"):
         "-fdata-sections",
         "-fno-unwind-tables",
         "-fno-asynchronous-unwind-tables",
+        "-fno-strict-aliasing",
     ]
 
     env.Append(CCFLAGS=arch_flags)

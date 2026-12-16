@@ -754,7 +754,7 @@ public:
 	static inline void validated_evaluate(const Variant *p_left, const Variant *p_right, Variant *r_ret) {
 		const String a(VariantInternalAccessor<Left>::get(p_left));
 		const String b(VariantInternalAccessor<Right>::get(p_right));
-		VariantInternalAccessor<String>::get(r_ret) = a + b;
+		*r_ret = a + b;
 	}
 	static void ptr_evaluate(const void *p_left, const void *p_right, void *r_ret) {
 		const String a(PtrToArg<Left>::convert(p_left));
@@ -785,10 +785,10 @@ public:
 		bool valid = true;
 		String result = do_mod(VariantInternalAccessor<S>::get(p_left), &valid);
 		if (unlikely(!valid)) {
-			VariantInternalAccessor<String>::get(r_ret) = VariantInternalAccessor<S>::get(p_left);
+			*r_ret = VariantInternalAccessor<S>::get(p_left);
 			ERR_FAIL_MSG(vformat("String formatting error: %s.", result));
 		}
-		VariantInternalAccessor<String>::get(r_ret) = result;
+		*r_ret = result;
 	}
 	static void ptr_evaluate(const void *p_left, const void *p_right, void *r_ret) {
 		PtrToArg<String>::encode(do_mod(PtrToArg<S>::convert(p_left), nullptr), r_ret);
@@ -813,10 +813,10 @@ public:
 		bool valid = true;
 		String result = do_mod(VariantInternalAccessor<S>::get(p_left), VariantInternalAccessor<Array>::get(p_right), &valid);
 		if (unlikely(!valid)) {
-			VariantInternalAccessor<String>::get(r_ret) = VariantInternalAccessor<S>::get(p_left);
+			*r_ret = VariantInternalAccessor<S>::get(p_left);
 			ERR_FAIL_MSG(vformat("String formatting error: %s.", result));
 		}
-		VariantInternalAccessor<String>::get(r_ret) = result;
+		*r_ret = result;
 	}
 	static void ptr_evaluate(const void *p_left, const void *p_right, void *r_ret) {
 		PtrToArg<String>::encode(do_mod(PtrToArg<S>::convert(p_left), PtrToArg<Array>::convert(p_right), nullptr), r_ret);
@@ -843,10 +843,10 @@ public:
 		bool valid = true;
 		String result = do_mod(VariantInternalAccessor<S>::get(p_left), p_right->get_validated_object(), &valid);
 		if (unlikely(!valid)) {
-			VariantInternalAccessor<String>::get(r_ret) = VariantInternalAccessor<S>::get(p_left);
+			*r_ret = VariantInternalAccessor<S>::get(p_left);
 			ERR_FAIL_MSG(vformat("String formatting error: %s.", result));
 		}
-		VariantInternalAccessor<String>::get(r_ret) = result;
+		*r_ret = result;
 	}
 	static void ptr_evaluate(const void *p_left, const void *p_right, void *r_ret) {
 		PtrToArg<String>::encode(do_mod(PtrToArg<S>::convert(p_left), PtrToArg<Object *>::convert(p_right), nullptr), r_ret);
@@ -872,10 +872,10 @@ public:
 		bool valid = true;
 		String result = do_mod(VariantInternalAccessor<S>::get(p_left), VariantInternalAccessor<T>::get(p_right), &valid);
 		if (unlikely(!valid)) {
-			VariantInternalAccessor<String>::get(r_ret) = VariantInternalAccessor<S>::get(p_left);
+			*r_ret = VariantInternalAccessor<S>::get(p_left);
 			ERR_FAIL_MSG(vformat("String formatting error: %s.", result));
 		}
-		VariantInternalAccessor<String>::get(r_ret) = result;
+		*r_ret = result;
 	}
 	static void ptr_evaluate(const void *p_left, const void *p_right, void *r_ret) {
 		PtrToArg<String>::encode(do_mod(PtrToArg<S>::convert(p_left), PtrToArg<T>::convert(p_right), nullptr), r_ret);
