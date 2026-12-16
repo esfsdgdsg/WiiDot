@@ -562,10 +562,7 @@ static void _collect_3d_items(Node *p_node, GXRendererWii &r_gx, const Transform
 							s_norm.resize(vcount);
 							Vector3 *sp_out = s_pos.ptrw();
 							Vector3 *sn_out = s_norm.ptrw();
-							if (!sp_out || !sn_out) {
-								continue;
-							}
-
+							if (sp_out && sn_out) {
 							for (int vi = 0; vi < vcount; vi++) {
 								const Vector3 &p = vp[vi];
 								Vector3 n = (np && vi < ncount) ? np[vi] : Vector3(0, 1, 0);
@@ -604,35 +601,36 @@ static void _collect_3d_items(Node *p_node, GXRendererWii &r_gx, const Transform
 								const int32_t *ip = cs->indices.ptr();
 								item.owned_verts.resize(max_i);
 								GXRendererWii::Vertex3D *dst = item.owned_verts.ptrw();
-								if (!dst) {
-									item.owned_verts.clear();
-									continue;
-								}
-								int out_n = 0;
-								for (int i = 0; i < max_i; i += 3) {
-									int i0 = ip[i], i1 = ip[i + 1], i2 = ip[i + 2];
-									if ((unsigned)i0 < (unsigned)vcount && (unsigned)i1 < (unsigned)vcount && (unsigned)i2 < (unsigned)vcount) {
-										dst[out_n].position = sp_out[i0]; dst[out_n].normal = sn_out[i0]; dst[out_n].uv = (uvp && i0 < uvcount) ? uvp[i0] : Vector2(); dst[out_n].color = Color(1, 1, 1, 1); out_n++;
-										dst[out_n].position = sp_out[i1]; dst[out_n].normal = sn_out[i1]; dst[out_n].uv = (uvp && i1 < uvcount) ? uvp[i1] : Vector2(); dst[out_n].color = Color(1, 1, 1, 1); out_n++;
-										dst[out_n].position = sp_out[i2]; dst[out_n].normal = sn_out[i2]; dst[out_n].uv = (uvp && i2 < uvcount) ? uvp[i2] : Vector2(); dst[out_n].color = Color(1, 1, 1, 1); out_n++;
+								if (dst) {
+									int out_n = 0;
+									for (int i = 0; i < max_i; i += 3) {
+										int i0 = ip[i], i1 = ip[i + 1], i2 = ip[i + 2];
+										if ((unsigned)i0 < (unsigned)vcount && (unsigned)i1 < (unsigned)vcount && (unsigned)i2 < (unsigned)vcount) {
+											dst[out_n].position = sp_out[i0]; dst[out_n].normal = sn_out[i0]; dst[out_n].uv = (uvp && i0 < uvcount) ? uvp[i0] : Vector2(); dst[out_n].color = Color(1, 1, 1, 1); out_n++;
+											dst[out_n].position = sp_out[i1]; dst[out_n].normal = sn_out[i1]; dst[out_n].uv = (uvp && i1 < uvcount) ? uvp[i1] : Vector2(); dst[out_n].color = Color(1, 1, 1, 1); out_n++;
+											dst[out_n].position = sp_out[i2]; dst[out_n].normal = sn_out[i2]; dst[out_n].uv = (uvp && i2 < uvcount) ? uvp[i2] : Vector2(); dst[out_n].color = Color(1, 1, 1, 1); out_n++;
+										}
 									}
+									item.owned_verts.resize(out_n);
+								} else {
+									item.owned_verts.clear();
 								}
-								item.owned_verts.resize(out_n);
 							} else {
 								int max_v = MIN(vcount, 30000);
 								max_v -= (max_v % 3);
 								item.owned_verts.resize(max_v);
 								GXRendererWii::Vertex3D *dst = item.owned_verts.ptrw();
-								if (!dst) {
+								if (dst) {
+									for (int i = 0; i < max_v; i++) {
+										dst[i].position = sp_out[i];
+										dst[i].normal = sn_out[i];
+										dst[i].uv = (uvp && i < uvcount) ? uvp[i] : Vector2();
+										dst[i].color = Color(1, 1, 1, 1);
+									}
+								} else {
 									item.owned_verts.clear();
-									continue;
 								}
-								for (int i = 0; i < max_v; i++) {
-									dst[i].position = sp_out[i];
-									dst[i].normal = sn_out[i];
-									dst[i].uv = (uvp && i < uvcount) ? uvp[i] : Vector2();
-									dst[i].color = Color(1, 1, 1, 1);
-								}
+							}
 							}
 							if (!item.owned_verts.is_empty()) {
 								did_skin = true;
