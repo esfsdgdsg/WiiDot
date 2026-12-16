@@ -37,6 +37,7 @@
 #include "drivers/unix/dir_access_unix.h"
 #include "drivers/unix/file_access_unix.h"
 #include "main/main.h"
+#include "core/config/engine.h"
 #include "servers/audio/audio_driver.h"
 
 #include <cstring>
@@ -307,6 +308,9 @@ void OS_Wii::run() {
 		return;
 	}
 	main_loop->initialize();
+	if (Engine::get_singleton()) {
+		Engine::get_singleton()->set_max_physics_steps_per_frame(2);
+	}
 
 	while (!quit_requested) {
 		if (WiiMote::get_singleton()) {

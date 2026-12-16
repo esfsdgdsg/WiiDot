@@ -354,15 +354,35 @@ static void _collect_lights_and_env(Node *p_node, Vector<GXRendererWii::LightInf
 				}
 				r_gx.set_ambient_color(Color(CLAMP(amb.r, 0.04f, 1.0f), CLAMP(amb.g, 0.04f, 1.0f), CLAMP(amb.b, 0.04f, 1.0f), 1.0f));
 
-				// Fog (Exponential or Depth mode)
-				if (env->is_fog_enabled()) {
-					Color fcol = env->get_fog_light_color() * env->get_fog_light_energy();
-					if (env->get_fog_mode() == Environment::FOG_MODE_DEPTH) {
+				// Fog (Exponential, Volumetric, or Depth mode) + sky fog tinting (matches Godot 4 fog_sky_affect)
+				bool has_fog = env->is_fog_enabled() || env->is_volumetric_fog_enabled();
+				if (has_fog) {
+					Color fcol = env->is_fog_enabled()
+							? (env->get_fog_light_color() * env->get_fog_light_energy())
+							: env->get_volumetric_fog_albedo();
+					if (env->is_fog_enabled() && env->get_fog_mode() == Environment::FOG_MODE_DEPTH) {
 						r_gx.set_fog(true, env->get_fog_depth_begin(), env->get_fog_depth_end(), fcol, false);
 					} else {
-						float dens = MAX(0.0005f, env->get_fog_density());
-						float fend = CLAMP(4.5f / dens, 20.0f, 400.0f);
-						r_gx.set_fog(true, 3.0f, fend, fcol, true);
+						float dens = env->is_fog_enabled() ? env->get_fog_density() : 0.0f;
+						if (env->is_volumetric_fog_enabled()) {
+							dens += env->get_volumetric_fog_density() * 2.5f;
+						}
+						dens = MAX(0.0005f, dens);
+						float fend = CLAMP(1.8f / dens, 18.0f, 350.0f);
+						r_gx.set_fog(true, 1.5f, fend, fcol, true);
+
+						// Blend sky and ambient toward fog color according to fog_sky_affect (Godot 4 parity)
+						float sky_aff = CLAMP(env->get_fog_sky_affect() * CLAMP(dens * 45.0f, 0.0f, 0.85f), 0.0f, 0.85f);
+						if (sky_aff > 0.01f) {
+							sky.sky_top_color = sky.sky_top_color.lerp(fcol, sky_aff);
+							sky.sky_horizon_color = sky.sky_horizon_color.lerp(fcol, sky_aff);
+							sky.ground_horizon_color = sky.ground_horizon_color.lerp(fcol, sky_aff);
+							sky.ground_bottom_color = sky.ground_bottom_color.lerp(fcol, sky_aff * 0.7f);
+							r_gx.set_sky(sky);
+							r_gx.set_clear_color(sky.sky_horizon_color * sky.sky_energy * sky.energy_multiplier);
+							amb = amb.lerp(fcol, sky_aff * 0.55f);
+							r_gx.set_ambient_color(Color(CLAMP(amb.r, 0.04f, 1.0f), CLAMP(amb.g, 0.04f, 1.0f), CLAMP(amb.b, 0.04f, 1.0f), 1.0f));
+						}
 					}
 				} else {
 					r_gx.set_fog(false, 12.0f, 65.0f, Color(0.5f, 0.5f, 0.5f, 1.0f), false);
