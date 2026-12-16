@@ -1507,6 +1507,7 @@ Array RenderingServer::_get_array_from_surface(uint64_t p_format, Vector<uint8_t
 					arr.resize(p_vertex_len);
 
 					Vector3 *w = arr.ptrw();
+					ERR_FAIL_NULL_V(w, Array());
 
 					for (int j = 0; j < p_vertex_len; j++) {
 						const uint16_t *v = reinterpret_cast<const uint16_t *>(&r[j * normal_elem_size + offsets[i]]);
@@ -1524,6 +1525,7 @@ Array RenderingServer::_get_array_from_surface(uint64_t p_format, Vector<uint8_t
 					arr.resize(p_vertex_len * 4);
 
 					float *w = arr.ptrw();
+					ERR_FAIL_NULL_V(w, Array());
 
 					for (int j = 0; j < p_vertex_len; j++) {
 						const uint16_t *v = reinterpret_cast<const uint16_t *>(&r[j * normal_elem_size + offsets[i]]);
@@ -1543,6 +1545,7 @@ Array RenderingServer::_get_array_from_surface(uint64_t p_format, Vector<uint8_t
 				arr.resize(p_vertex_len);
 
 				Color *w = arr.ptrw();
+				ERR_FAIL_NULL_V(w, Array());
 
 				for (int32_t j = 0; j < p_vertex_len; j++) {
 					const uint8_t *v = reinterpret_cast<const uint8_t *>(&ar[j * attrib_elem_size + offsets[i]]);
@@ -1557,6 +1560,7 @@ Array RenderingServer::_get_array_from_surface(uint64_t p_format, Vector<uint8_t
 				arr.resize(p_vertex_len);
 
 				Vector2 *w = arr.ptrw();
+				ERR_FAIL_NULL_V(w, Array());
 				if (p_format & RSE::ARRAY_FLAG_COMPRESS_ATTRIBUTES) {
 					for (int j = 0; j < p_vertex_len; j++) {
 						const uint16_t *v = reinterpret_cast<const uint16_t *>(&ar[j * attrib_elem_size + offsets[i]]);
@@ -1581,6 +1585,7 @@ Array RenderingServer::_get_array_from_surface(uint64_t p_format, Vector<uint8_t
 				arr.resize(p_vertex_len);
 
 				Vector2 *w = arr.ptrw();
+				ERR_FAIL_NULL_V(w, Array());
 
 				if (p_format & RSE::ARRAY_FLAG_COMPRESS_ATTRIBUTES) {
 					for (int j = 0; j < p_vertex_len; j++) {
@@ -1656,6 +1661,7 @@ Array RenderingServer::_get_array_from_surface(uint64_t p_format, Vector<uint8_t
 				arr.resize(p_vertex_len * bone_count);
 				{
 					float *w = arr.ptrw();
+					ERR_FAIL_NULL_V(w, Array());
 
 					for (int j = 0; j < p_vertex_len; j++) {
 						const uint16_t *v = (const uint16_t *)&sr[j * skin_elem_size + offsets[i]];
@@ -1675,6 +1681,7 @@ Array RenderingServer::_get_array_from_surface(uint64_t p_format, Vector<uint8_t
 				arr.resize(p_vertex_len * bone_count);
 
 				int *w = arr.ptrw();
+				ERR_FAIL_COND_V(!w || !sr, Array());
 
 				for (int j = 0; j < p_vertex_len; j++) {
 					const uint16_t *v = (const uint16_t *)&sr[j * skin_elem_size + offsets[i]];
@@ -1695,6 +1702,7 @@ Array RenderingServer::_get_array_from_surface(uint64_t p_format, Vector<uint8_t
 				arr.resize(p_index_len);
 				if (p_vertex_len <= (1 << 16) && p_vertex_len > 0) {
 					int *w = arr.ptrw();
+					ERR_FAIL_COND_V(!w || !ir, Array());
 
 					for (int j = 0; j < p_index_len; j++) {
 						const uint16_t *v = (const uint16_t *)&ir[j * 2];
@@ -1702,6 +1710,7 @@ Array RenderingServer::_get_array_from_surface(uint64_t p_format, Vector<uint8_t
 					}
 				} else {
 					int *w = arr.ptrw();
+					ERR_FAIL_COND_V(!w || !ir, Array());
 
 					for (int j = 0; j < p_index_len; j++) {
 						const int *v = (const int *)&ir[j * 4];
