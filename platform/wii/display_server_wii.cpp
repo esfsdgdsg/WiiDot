@@ -562,6 +562,9 @@ static void _collect_3d_items(Node *p_node, GXRendererWii &r_gx, const Transform
 							s_norm.resize(vcount);
 							Vector3 *sp_out = s_pos.ptrw();
 							Vector3 *sn_out = s_norm.ptrw();
+							if (!sp_out || !sn_out) {
+								continue;
+							}
 
 							for (int vi = 0; vi < vcount; vi++) {
 								const Vector3 &p = vp[vi];
@@ -596,11 +599,15 @@ static void _collect_3d_items(Node *p_node, GXRendererWii &r_gx, const Transform
 							}
 
 							if (!cs->indices.is_empty()) {
-								int max_i = MIN((int)cs->indices.size(), 60000);
+								int max_i = MIN((int)cs->indices.size(), 30000);
 								max_i -= (max_i % 3);
 								const int32_t *ip = cs->indices.ptr();
 								item.owned_verts.resize(max_i);
 								GXRendererWii::Vertex3D *dst = item.owned_verts.ptrw();
+								if (!dst) {
+									item.owned_verts.clear();
+									continue;
+								}
 								int out_n = 0;
 								for (int i = 0; i < max_i; i += 3) {
 									int i0 = ip[i], i1 = ip[i + 1], i2 = ip[i + 2];
@@ -612,10 +619,14 @@ static void _collect_3d_items(Node *p_node, GXRendererWii &r_gx, const Transform
 								}
 								item.owned_verts.resize(out_n);
 							} else {
-								int max_v = MIN(vcount, 60000);
+								int max_v = MIN(vcount, 30000);
 								max_v -= (max_v % 3);
 								item.owned_verts.resize(max_v);
 								GXRendererWii::Vertex3D *dst = item.owned_verts.ptrw();
+								if (!dst) {
+									item.owned_verts.clear();
+									continue;
+								}
 								for (int i = 0; i < max_v; i++) {
 									dst[i].position = sp_out[i];
 									dst[i].normal = sn_out[i];
