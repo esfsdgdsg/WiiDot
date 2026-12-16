@@ -94,6 +94,51 @@ void wii_set_embedded_cfg(const char *p_ptr, uint32_t p_len) {
 namespace {
 
 static HashMap<uint64_t, Vector<GXRendererWii::Vertex3D>> g_mesh_cache;
+
+struct CachedSkinSurface {
+	PackedVector3Array verts;
+	PackedVector3Array norms;
+	PackedVector2Array uvs;
+	PackedInt32Array indices;
+	PackedInt32Array bones;
+	PackedFloat32Array weights;
+	int infl = 4;
+	bool valid = false;
+};
+static HashMap<uint64_t, CachedSkinSurface> g_skin_cache;
+
+static const CachedSkinSurface *_get_skin_surface(const Ref<Mesh> &p_mesh, int p_surface) {
+	uint64_t cache_key = ((uint64_t)p_mesh->get_instance_id() << 8) | (uint64_t)(p_surface & 0xFF);
+	if (g_skin_cache.has(cache_key)) {
+		const CachedSkinSurface &c = g_skin_cache[cache_key];
+		return c.valid ? &c : nullptr;
+	}
+	CachedSkinSurface surf;
+	Array arrays = p_mesh->surface_get_arrays(p_surface);
+	if (arrays.size() > Mesh::ARRAY_WEIGHTS &&
+		arrays[Mesh::ARRAY_VERTEX].get_type() != Variant::NIL &&
+		arrays[Mesh::ARRAY_BONES].get_type() != Variant::NIL &&
+		arrays[Mesh::ARRAY_WEIGHTS].get_type() != Variant::NIL) {
+		surf.verts = arrays[Mesh::ARRAY_VERTEX];
+		if (!surf.verts.is_empty()) {
+			if (arrays.size() > Mesh::ARRAY_NORMAL && arrays[Mesh::ARRAY_NORMAL].get_type() != Variant::NIL) {
+				surf.norms = arrays[Mesh::ARRAY_NORMAL];
+			}
+			if (arrays.size() > Mesh::ARRAY_TEX_UV && arrays[Mesh::ARRAY_TEX_UV].get_type() != Variant::NIL) {
+				surf.uvs = arrays[Mesh::ARRAY_TEX_UV];
+			}
+			if (arrays.size() > Mesh::ARRAY_INDEX && arrays[Mesh::ARRAY_INDEX].get_type() != Variant::NIL) {
+				surf.indices = arrays[Mesh::ARRAY_INDEX];
+			}
+			surf.bones = arrays[Mesh::ARRAY_BONES];
+			surf.weights = arrays[Mesh::ARRAY_WEIGHTS];
+			surf.infl = (surf.bones.size() == surf.verts.size() * 8) ? 8 : 4;
+			surf.valid = true;
+		}
+	}
+	g_skin_cache[cache_key] = surf;
+	return g_skin_cache[cache_key].valid ? &g_skin_cache[cache_key] : nullptr;
+}
 static HashSet<uint64_t> g_failed_textures;
 static HashMap<uint64_t, float> g_roughness_cache;
 static HashMap<uint64_t, float> g_particle_start_time;
@@ -463,67 +508,107 @@ static void _collect_3d_items(Node *p_node, GXRendererWii &r_gx, const Transform
 			if (mesh.is_valid()) {
 				Transform3D base_xform = mi->get_global_transform();
 				float dist_sq = base_xform.origin.distance_squared_to(p_cam_xform.origin);
+				Skeleton3D *skel = Object::cast_to<Skeleton3D>(mi->get_node_or_null(mi->get_skeleton_path()));
+				Ref<Skin> skin = mi->get_skin();
+				bool has_skin = (skel && skel->get_bone_count() > 0 && skin.is_valid());
+				Vector<Transform3D> bone_xforms;
+				int bcount = 0;
+				if (has_skin) {
+					bcount = skin->get_bind_count();
+					bone_xforms.resize(bcount);
+					int skel_bones = skel->get_bone_count();
+					for (int bi = 0; bi < bcount; bi++) {
+						int bone_idx = skin->get_bind_bone(bi);
+						if (bone_idx < 0) {
+							bone_idx = skel->find_bone(skin->get_bind_name(bi));
+						}
+						if (bone_idx >= 0 && bone_idx < skel_bones) {
+							bone_xforms.write[bi] = skel->get_bone_global_pose(bone_idx) * skin->get_bind_pose(bi);
+						} else {
+							bone_xforms.write[bi] = Transform3D();
+						}
+					}
+				}
+
 				int scount = mesh->get_surface_count();
 				for (int s = 0; s < scount; s++) {
-					const Vector<GXRendererWii::Vertex3D> *tris = _get_surface_tris(mesh, s);
-					if (!tris || tris->is_empty()) continue;
-
 					DrawItem3D item;
-					item.xform = base_xform;
+					item.xform = has_skin ? skel->get_global_transform() : base_xform;
 					item.cam_dist_sq = dist_sq;
 					_extract_material(mi->get_active_material(s), item.mat, r_gx, item.xform, p_cam_xform);
 
-					// CPU skeletal skinning when MeshInstance3D is bound to a Skeleton3D
-					Skeleton3D *skel = Object::cast_to<Skeleton3D>(mi->get_node_or_null(mi->get_skeleton_path()));
 					bool did_skin = false;
-					if (skel && skel->get_bone_count() > 0 && mi->get_skin().is_valid()) {
-						Array arrays = mesh->surface_get_arrays(s);
-						if (arrays.size() > Mesh::ARRAY_WEIGHTS && arrays[Mesh::ARRAY_BONES].get_type() != Variant::NIL && arrays[Mesh::ARRAY_WEIGHTS].get_type() != Variant::NIL) {
-							PackedVector3Array verts = arrays[Mesh::ARRAY_VERTEX];
-							PackedVector3Array norms = arrays.size() > Mesh::ARRAY_NORMAL ? PackedVector3Array(arrays[Mesh::ARRAY_NORMAL]) : PackedVector3Array();
-							PackedVector2Array uvs = arrays.size() > Mesh::ARRAY_TEX_UV ? PackedVector2Array(arrays[Mesh::ARRAY_TEX_UV]) : PackedVector2Array();
-							PackedInt32Array indices = arrays.size() > Mesh::ARRAY_INDEX ? PackedInt32Array(arrays[Mesh::ARRAY_INDEX]) : PackedInt32Array();
-							PackedInt32Array bones = arrays[Mesh::ARRAY_BONES];
-							PackedFloat32Array weights = arrays[Mesh::ARRAY_WEIGHTS];
-							Ref<Skin> skin = mi->get_skin();
-							int bcount = MIN(skel->get_bone_count(), skin->get_bind_count());
-							Vector<Transform3D> bone_xforms;
-							bone_xforms.resize(bcount);
-							for (int bi = 0; bi < bcount; bi++) {
-								bone_xforms.write[bi] = skel->get_bone_global_pose(bi) * skin->get_bind_pose(bi);
-							}
-							int infl = (verts.size() > 0 && bones.size() == verts.size() * 8) ? 8 : 4;
-							auto skin_vert = [&](int idx) {
-								Vector3 p = verts[idx];
-								Vector3 n = idx < norms.size() ? norms[idx] : Vector3(0, 1, 0);
+					if (has_skin) {
+						const CachedSkinSurface *cs = _get_skin_surface(mesh, s);
+						if (cs) {
+							int vcount = cs->verts.size();
+							const Vector3 *vp = cs->verts.ptr();
+							const Vector3 *np = cs->norms.is_empty() ? nullptr : cs->norms.ptr();
+							int ncount = cs->norms.size();
+							const Vector2 *uvp = cs->uvs.is_empty() ? nullptr : cs->uvs.ptr();
+							int uvcount = cs->uvs.size();
+							const int32_t *bp = cs->bones.ptr();
+							const float *wp = cs->weights.ptr();
+							int bsize = cs->bones.size();
+							int wsize = cs->weights.size();
+							int infl = cs->infl;
+							int max_k = MIN(infl, 4);
+							const Transform3D *bx = bone_xforms.ptr();
+
+							// Skin each unique vertex once instead of per triangle index.
+							static Vector<Vector3> s_pos;
+							static Vector<Vector3> s_norm;
+							s_pos.resize(vcount);
+							s_norm.resize(vcount);
+							Vector3 *sp_out = s_pos.ptrw();
+							Vector3 *sn_out = s_norm.ptrw();
+
+							for (int vi = 0; vi < vcount; vi++) {
+								Vector3 p = vp[vi];
+								Vector3 n = (np && vi < ncount) ? np[vi] : Vector3(0, 1, 0);
 								Vector3 sp(0, 0, 0), sn(0, 0, 0);
 								float wsum = 0.0f;
-								int base = idx * infl;
-								for (int k = 0; k < MIN(infl, 4); k++) {
-									if (base + k >= bones.size() || base + k >= weights.size()) break;
-									float w = weights[base + k];
-									int b = bones[base + k];
-									if (w > 0.001f && b >= 0 && b < bcount) {
-										sp += bone_xforms[b].xform(p) * w;
-										sn += bone_xforms[b].basis.xform(n) * w;
-										wsum += w;
+								int base = vi * infl;
+								for (int k = 0; k < max_k; k++) {
+									if (base + k >= bsize || base + k >= wsize) break;
+									float w = wp[base + k];
+									if (w > 0.001f) {
+										int b = bp[base + k];
+										if (b >= 0 && b < bcount) {
+											sp += bx[b].xform(p) * w;
+											sn += bx[b].basis.xform(n) * w;
+											wsum += w;
+										}
 									}
 								}
+								sp_out[vi] = (wsum > 0.001f) ? sp : p;
+								sn_out[vi] = (wsum > 0.001f && sn.length_squared() > 0.0001f) ? sn.normalized() : n;
+							}
+
+							auto emit_vert = [&](int idx) {
 								GXRendererWii::Vertex3D v;
-								v.position = wsum > 0.001f ? sp : p;
-								v.normal = (wsum > 0.001f && sn.length_squared() > 0.0001f) ? sn.normalized() : n;
-								v.uv = idx < uvs.size() ? uvs[idx] : Vector2(0, 0);
+								v.position = sp_out[idx];
+								v.normal = sn_out[idx];
+								v.uv = (uvp && idx < uvcount) ? uvp[idx] : Vector2(0, 0);
 								v.color = Color(1, 1, 1, 1);
 								item.owned_verts.push_back(v);
 							};
-							if (!indices.is_empty()) {
-								int max_i = MIN((int)indices.size(), 15000);
+
+							if (!cs->indices.is_empty()) {
+								int max_i = MIN((int)cs->indices.size(), 60000);
+								const int32_t *ip = cs->indices.ptr();
 								item.owned_verts.reserve(max_i);
 								for (int i = 0; i + 2 < max_i; i += 3) {
-									int i0 = indices[i], i1 = indices[i + 1], i2 = indices[i + 2];
-									if (i0 >= 0 && i0 < verts.size() && i1 >= 0 && i1 < verts.size() && i2 >= 0 && i2 < verts.size()) {
-										skin_vert(i0); skin_vert(i1); skin_vert(i2);
+									int i0 = ip[i], i1 = ip[i + 1], i2 = ip[i + 2];
+									if (i0 >= 0 && i0 < vcount && i1 >= 0 && i1 < vcount && i2 >= 0 && i2 < vcount) {
+										emit_vert(i0); emit_vert(i1); emit_vert(i2);
 									}
+								}
+							} else {
+								int max_v = MIN(vcount, 60000);
+								item.owned_verts.reserve(max_v);
+								for (int i = 0; i + 2 < max_v; i += 3) {
+									emit_vert(i); emit_vert(i + 1); emit_vert(i + 2);
 								}
 							}
 							if (!item.owned_verts.is_empty()) {
@@ -533,6 +618,8 @@ static void _collect_3d_items(Node *p_node, GXRendererWii &r_gx, const Transform
 					}
 
 					if (!did_skin) {
+						const Vector<GXRendererWii::Vertex3D> *tris = _get_surface_tris(mesh, s);
+						if (!tris || tris->is_empty()) continue;
 						item.verts_ptr = tris;
 					}
 					push_item(item);
@@ -1320,6 +1407,10 @@ void DisplayServerWii::swap_buffers() {
 			// Godot 3-pass pipeline: 1) Opaque, 2) 3D Skybox, 3) Back-to-front Transparent
 			if (g_mesh_cache.size() > 96) {
 				g_mesh_cache.clear();
+	g_skin_cache.clear();
+			}
+			if (g_skin_cache.size() > 64) {
+				g_skin_cache.clear();
 			}
 			if (g_roughness_cache.size() > 128) {
 				g_roughness_cache.clear();
@@ -1434,6 +1525,7 @@ DisplayServerWii::DisplayServerWii(const String &p_rendering_driver, DisplayServ
 
 DisplayServerWii::~DisplayServerWii() {
 	g_mesh_cache.clear();
+	g_skin_cache.clear();
 	g_failed_textures.clear();
 	gx_renderer.shutdown();
 }
