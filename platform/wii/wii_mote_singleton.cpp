@@ -34,6 +34,8 @@
 
 #include "display_server_wii.h"
 
+#include "core/input/input.h"
+#include "core/input/input_event.h"
 #include "core/os/os.h"
 
 #include <cmath>
@@ -147,7 +149,8 @@ void WiiMote::poll() {
 		ir_t ir;
 		WPAD_IR(ch, &ir);
 		if (ir.valid) {
-			Vector2 raw(ir.x, ir.y);
+			float sx = is_widescreen() ? (854.0f / 640.0f) : 1.0f;
+			Vector2 raw(ir.x * sx, ir.y);
 			if (!g_channels[ch].ir_init || g_ir_cursor_smoothing <= 0.001f) {
 				g_channels[ch].smoothed_ir = raw;
 				g_channels[ch].ir_init = true;
@@ -162,6 +165,37 @@ void WiiMote::poll() {
 		}
 		if (g_channels[ch].buttons_up != 0) {
 			emit_signal("button_released", ch, (int)g_channels[ch].buttons_up);
+		}
+
+		// Forward channel 0 IR pointer and A/B buttons to Godot mouse Input events.
+		if (ch == 0 && Input::get_singleton()) {
+			Vector2 mpos = g_channels[0].smoothed_ir;
+			if (ir.valid) {
+				Ref<InputEventMouseMotion> mm;
+				mm.instantiate();
+				mm->set_position(mpos);
+				mm->set_global_position(mpos);
+				Input::get_singleton()->parse_input_event(mm);
+			}
+			uint32_t fire_mask = WPAD_BUTTON_A | WPAD_BUTTON_B;
+			if ((g_channels[0].buttons_down & fire_mask) != 0) {
+				Ref<InputEventMouseButton> mb;
+				mb.instantiate();
+				mb->set_button_index(MouseButton::LEFT);
+				mb->set_pressed(true);
+				mb->set_position(mpos);
+				mb->set_global_position(mpos);
+				Input::get_singleton()->parse_input_event(mb);
+			}
+			if ((g_channels[0].buttons_up & fire_mask) != 0 && (g_channels[0].buttons_held & fire_mask) == 0) {
+				Ref<InputEventMouseButton> mb;
+				mb.instantiate();
+				mb->set_button_index(MouseButton::LEFT);
+				mb->set_pressed(false);
+				mb->set_position(mpos);
+				mb->set_global_position(mpos);
+				Input::get_singleton()->parse_input_event(mb);
+			}
 		}
 
 		Vector3 acc = get_acceleration(ch);
@@ -231,7 +265,8 @@ Vector2 WiiMote::get_ir_position(int p_channel) const {
 	if (!_valid_chan(p_channel)) return Vector2();
 	ir_t ir;
 	WPAD_IR(p_channel, &ir);
-	return Vector2(ir.x, ir.y);
+	float sx = is_widescreen() ? (854.0f / 640.0f) : 1.0f;
+	return Vector2(ir.x * sx, ir.y);
 }
 
 Vector2 WiiMote::get_smoothed_ir_position(int p_channel) const {
@@ -240,7 +275,8 @@ Vector2 WiiMote::get_smoothed_ir_position(int p_channel) const {
 
 Vector2 WiiMote::get_ir_normalized(int p_channel) const {
 	Vector2 pos = get_ir_position(p_channel);
-	return Vector2(CLAMP(pos.x / 640.0f, 0.0f, 1.0f), CLAMP(pos.y / 480.0f, 0.0f, 1.0f));
+	float w = is_widescreen() ? 854.0f : 640.0f;
+	return Vector2(CLAMP(pos.x / w, 0.0f, 1.0f), CLAMP(pos.y / 480.0f, 0.0f, 1.0f));
 }
 
 float WiiMote::get_ir_angle(int p_channel) const {
@@ -423,9 +459,17 @@ int64_t WiiMote::get_free_mem2_bytes() const {
 }
 
 bool WiiMote::is_sd_mounted() const {
-	FILE *f = fopen("sd:/", "r");
-	if (f) { fclose(f); return true; }
-	return false;
+	static int cached = -1;
+	if (cached < 0) {
+		FILE *f = fopen("sd:/", "r");
+		if (f) {
+			fclose(f);
+			cached = 1;
+		} else {
+			cached = 0;
+		}
+	}
+	return cached == 1;
 }
 
 void WiiMote::return_to_loader() { exit(0); }
