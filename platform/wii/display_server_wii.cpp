@@ -178,7 +178,6 @@ static HashMap<uint64_t, float> g_particle_start_time;
 
 // Wii On-Screen Keyboard state for interactive LineEdit / TextEdit
 static ObjectID g_osk_target_id;
-static ObjectID g_pending_btn_press;
 static bool g_osk_is_multiline = false;
 static bool g_osk_shift = false;
 
@@ -1224,7 +1223,7 @@ static void _render_live_2d(Node *p_node, GXRendererWii &r_gx, bool p_ir_valid, 
 				r_gx.draw_rect_2d(rect, Color(0.20f, 0.24f, 0.30f, 0.9f) * mod);
 			}
 			if (hovered && p_a_just_pressed && !tbtn->is_disabled()) {
-				g_pending_btn_press = tbtn->get_instance_id();
+				tbtn->call_deferred(SNAME("emit_signal"), SNAME("pressed"));
 			}
 		}
 	} else if (TextureProgressBar *tpb = Object::cast_to<TextureProgressBar>(p_node)) {
@@ -1291,7 +1290,7 @@ static void _render_live_2d(Node *p_node, GXRendererWii &r_gx, bool p_ir_valid, 
 			float tx = rect.position.x + MAX(8.0f, (rect.size.x - tw) * 0.5f);
 			_draw_real_font_text(r_gx, fnt, fsz, Vector2(tx, rect.position.y + MAX(4.0f, (rect.size.y - (float)fsz) * 0.5f)), btn->get_text(), fc);
 			if (hovered && p_a_just_pressed && !btn->is_disabled()) {
-				g_pending_btn_press = btn->get_instance_id();
+				btn->emit_signal("pressed");
 			}
 		}
 	} else if (Label *lbl = Object::cast_to<Label>(p_node)) {
@@ -1472,15 +1471,6 @@ Vector<DisplayServerEnums::WindowID> DisplayServerWii::get_window_list() const {
 
 void DisplayServerWii::process_events() {
 	// WiiMote::poll() is called once per frame in OS_Wii::run(); don't double-poll WPAD_ScanPads() here.
-	if (g_pending_btn_press.is_valid()) {
-		Object *obj = ObjectDB::get_instance(g_pending_btn_press);
-		g_pending_btn_press = ObjectID();
-		if (BaseButton *bb = Object::cast_to<BaseButton>(obj)) {
-			if (bb->is_inside_tree() && !bb->is_disabled()) {
-				bb->emit_signal(SNAME("pressed"));
-			}
-		}
-	}
 }
 
 void DisplayServerWii::swap_buffers() {
