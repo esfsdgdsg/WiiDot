@@ -55,11 +55,7 @@ Download the latest **WiiDot Editor and Export Templates** `.zip` file from the 
 ---
 
 ### Progress
-![Upl<svg width="360" height="28" viewBox="0 0 360 28" xmlns="http://www.w3.org/2000/svg">
-  <rect width="360" height="28" rx="14" fill="#1f2328" />
-  <rect x="3" y="3" width="230" height="22" rx="11" fill="#ffffff" />
-  <text x="180" y="18.5" font-family="-apple-system, BlinkMacSystemFont, &#39;Segoe UI&#39;, Helvetica, Arial, sans-serif" font-size="12" font-weight="700" fill="#1f2328" text-anchor="middle">65%</text>
-</svg>oading gemini-svg.svg…]()
+![Progress 65%](https://progress-bar.xyz/65/?title=Progress&width=300&color=e6edf3)
 
 - **Limited / Missing:** Custom 3D shaders, real-time shadows, normal maps, and post-process bloom/LUTs.
 - **Implemented:** Most other core engine features are already in place.
