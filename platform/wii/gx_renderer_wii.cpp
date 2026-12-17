@@ -1173,9 +1173,21 @@ void GXRendererWii::begin_2d() {
 		return;
 	}
 #ifdef WII_ENABLED
-	// Use 854x480 logical 2D space in 16:9 anamorphic mode so UI/text have 1:1 square pixels on widescreen displays.
-	f32 ortho_w = config.widescreen_16_9 ? 854.0f : 640.0f;
-	guOrtho(projection_2d, 0.0f, 480.0f, 0.0f, ortho_w, -1.0f, 1.0f);
+	if (logical_2d_w > 0 && logical_2d_h > logical_2d_w) {
+		// Portrait (e.g. 9:16) game: pillarbox centered inside the Wii framebuffer and scissor off-screen UI.
+		float disp_aspect = config.widescreen_16_9 ? (16.0f / 9.0f) : (4.0f / 3.0f);
+		float port_aspect = (float)logical_2d_w / (float)logical_2d_h;
+		float frac = CLAMP(port_aspect / disp_aspect, 0.1f, 1.0f);
+		f32 vp_w = (f32)rmode->fbWidth * frac;
+		f32 vp_x = ((f32)rmode->fbWidth - vp_w) * 0.5f;
+		GX_SetViewport(vp_x, 0.0f, vp_w, (f32)rmode->efbHeight, 0.0f, 1.0f);
+		GX_SetScissor((u32)vp_x, 0, (u32)vp_w, (u32)rmode->efbHeight);
+		guOrtho(projection_2d, 0.0f, (f32)logical_2d_h, 0.0f, (f32)logical_2d_w, -1.0f, 1.0f);
+	} else {
+		// Use 854x480 logical 2D space in 16:9 anamorphic mode so UI/text have 1:1 square pixels on widescreen displays.
+		f32 ortho_w = config.widescreen_16_9 ? 854.0f : 640.0f;
+		guOrtho(projection_2d, 0.0f, 480.0f, 0.0f, ortho_w, -1.0f, 1.0f);
+	}
 	GX_LoadProjectionMtx(projection_2d, GX_ORTHOGRAPHIC);
 	Mtx ident;
 	guMtxIdentity(ident);

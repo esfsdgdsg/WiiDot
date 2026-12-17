@@ -201,6 +201,8 @@ private:
 	Color _adjust_color(const Color &p_srgb) const;
 	void _submit_verts(const Vector<Vertex3D> &p_vertices, const MaterialState &p_mat);
 	Transform3D current_model_xform;
+	int logical_2d_w = 0;
+	int logical_2d_h = 0;
 
 public:
 	GXRendererWii() = default;
@@ -234,6 +236,7 @@ public:
 	void end_3d();
 
 	void begin_2d();
+	void set_2d_logical_size(int p_width, int p_height) { logical_2d_w = p_width; logical_2d_h = p_height; }
 	void draw_rect_2d(const Rect2 &p_rect, const Color &p_color);
 	void draw_rect_outline_2d(const Rect2 &p_rect, const Color &p_color, float p_width = 1.5f);
 	void draw_rounded_rect_2d(const Rect2 &p_rect, const Color &p_color, float p_radius);

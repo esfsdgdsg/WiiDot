@@ -1516,8 +1516,19 @@ void DisplayServerWii::swap_buffers() {
 	SceneTree *tree = SceneTree::get_singleton();
 	if (tree && tree->get_root()) {
 		Window *root = tree->get_root();
-		if (root->get_size() != screen_size) {
-			root->set_size(screen_size);
+		Size2i target_size = screen_size;
+		bool portrait_mode = false;
+		if (ProjectSettings::get_singleton()) {
+			int pw = (int)ProjectSettings::get_singleton()->get_setting("display/window/size/viewport_width", 0);
+			int ph = (int)ProjectSettings::get_singleton()->get_setting("display/window/size/viewport_height", 0);
+			if (pw > 0 && ph > pw) {
+				target_size = Size2i(pw, ph);
+				portrait_mode = true;
+			}
+		}
+		gx_renderer.set_2d_logical_size(portrait_mode ? target_size.x : 0, portrait_mode ? target_size.y : 0);
+		if (root->get_size() != target_size) {
+			root->set_size(target_size);
 		}
 
 		static uint32_t env_frame_counter = 0;
@@ -1608,6 +1619,17 @@ void DisplayServerWii::swap_buffers() {
 		WiiMote *wm = WiiMote::get_singleton();
 		bool ir_valid = wm && wm->is_ir_valid(0);
 		Vector2 ir_pos = ir_valid ? wm->get_smoothed_ir_position(0) : Vector2();
+		if (ir_valid && portrait_mode) {
+			float disp_w = (float)screen_size.x;
+			float disp_h = (float)screen_size.y;
+			float disp_aspect = disp_w / disp_h;
+			float port_aspect = (float)target_size.x / (float)target_size.y;
+			float frac = CLAMP(port_aspect / disp_aspect, 0.1f, 1.0f);
+			float vp_w = disp_w * frac;
+			float vp_x = (disp_w - vp_w) * 0.5f;
+			ir_pos.x = ((ir_pos.x - vp_x) / vp_w) * (float)target_size.x;
+			ir_pos.y = (ir_pos.y / disp_h) * (float)target_size.y;
+		}
 		bool a_pressed = wm && (wm->is_button_just_pressed(0, WiiMote::BUTTON_A) || wm->is_gc_button_just_pressed(0, WiiMote::GC_A));
 		bool b_pressed = wm && (wm->is_button_just_pressed(0, WiiMote::BUTTON_B) || wm->is_gc_button_just_pressed(0, WiiMote::GC_B));
 		bool osk_active = g_osk_target_id.is_valid();
