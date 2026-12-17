@@ -112,7 +112,10 @@ Vector<uint8_t> _webp_packer(const Ref<Image> &p_image, float p_quality, bool p_
 
 	// copy from wrt
 	Vector<uint8_t> dst;
-	dst.resize(wrt.size);
+	if (dst.resize(wrt.size) != OK) {
+		WebPMemoryWriterClear(&wrt);
+		return Vector<uint8_t>();
+	}
 	uint8_t *w = dst.ptrw();
 	memcpy(w, wrt.mem, wrt.size);
 	WebPMemoryWriterClear(&wrt);

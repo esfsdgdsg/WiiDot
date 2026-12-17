@@ -1,4 +1,4 @@
-﻿/**************************************************************************/
+/**************************************************************************/
 /*  display_server_wii.cpp                                                */
 /**************************************************************************/
 /*                         This file is part of:                          */
@@ -628,8 +628,11 @@ static void _collect_3d_items(Node *p_node, GXRendererWii &r_gx, const Transform
 							const Transform3D *bx = bone_xforms.ptr();
 
 							// Skin each unique vertex directly into item.skinned_pos / skinned_norm (zero owned_verts copy!).
-							item.skinned_pos.resize(vcount);
-							item.skinned_norm.resize(vcount);
+							if (item.skinned_pos.resize(vcount) != OK || item.skinned_norm.resize(vcount) != OK) {
+								item.skinned_pos.clear();
+								item.skinned_norm.clear();
+								continue;
+							}
 							Vector3 *sp_out = item.skinned_pos.ptrw();
 							Vector3 *sn_out = item.skinned_norm.ptrw();
 							if (sp_out && sn_out) {

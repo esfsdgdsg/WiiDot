@@ -2143,7 +2143,7 @@ void Image::shrink_x2() {
 		int64_t ofs = get_mipmap_offset(1);
 		int64_t new_size = data.size() - ofs;
 
-		new_data.resize(new_size);
+		ERR_FAIL_COND(new_data.resize(new_size) != OK);
 		ERR_FAIL_COND(new_data.is_empty());
 
 		memcpy(new_data.ptrw(), data.ptr() + ofs, new_size);
@@ -2269,8 +2269,9 @@ Error Image::generate_mipmaps(bool p_renormalize, bool p_preserve_alpha_test_cov
 	int gen_mipmap_count;
 
 	int64_t size = _get_dst_image_size(width, height, format, gen_mipmap_count);
-	data.resize(size);
+	ERR_FAIL_COND_V(data.resize(size) != OK, ERR_OUT_OF_MEMORY);
 	uint8_t *wp = data.ptrw();
+	ERR_FAIL_NULL_V(wp, ERR_OUT_OF_MEMORY);
 
 	int prev_ofs = 0;
 	int prev_h = height;
@@ -4238,7 +4239,7 @@ void Image::bump_map_to_normal_map(float p_bump_scale) {
 	convert(Image::FORMAT_RF);
 
 	Vector<uint8_t> result_image; //rgba output
-	result_image.resize(width * height * 4);
+	ERR_FAIL_COND(result_image.resize(width * height * 4) != OK);
 
 	{
 		const uint8_t *rp = data.ptr();

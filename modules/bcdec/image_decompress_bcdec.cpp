@@ -277,8 +277,9 @@ void image_decompress_bcdec(Image *p_image) {
 
 	// Decompressed data.
 	Vector<uint8_t> data;
-	data.resize(target_size);
+	ERR_FAIL_COND(data.resize(target_size) != OK);
 	uint8_t *wb = data.ptrw();
+	ERR_FAIL_NULL(wb);
 
 	// Source data.
 	const uint8_t *rb = p_image->get_data().ptr();

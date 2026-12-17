@@ -283,7 +283,9 @@ bool GXRendererWii::upload_texture(uint64_t p_key, const Ref<Image> &p_image) {
 				Vector<uint8_t> raw = img->get_data();
 				if (ofs >= 0 && sz > 0 && ofs + sz <= raw.size()) {
 					Vector<uint8_t> mip_bytes;
-					mip_bytes.resize(sz);
+					if (mip_bytes.resize(sz) != OK) {
+						return false;
+					}
 					memcpy(mip_bytes.ptrw(), raw.ptr() + ofs, sz);
 					img = Image::create_from_data(tw, th, false, img->get_format(), mip_bytes);
 				} else {
