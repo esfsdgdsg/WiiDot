@@ -56,6 +56,9 @@ struct ChannelState {
 	uint64_t rumble_end_usec = 0;
 	Vector2 smoothed_ir = Vector2(320.0f, 240.0f);
 	bool ir_init = false;
+	bool spk_enabled = false;
+	Vector<uint8_t> spk_pcm;
+	int spk_offset = 0;
 };
 
 ChannelState g_channels[WiiMote::MAX_CHANNELS];
@@ -121,6 +124,19 @@ void WiiMote::poll() {
 		if (g_channels[ch].rumble_end_usec > 0 && now >= g_channels[ch].rumble_end_usec) {
 			WPAD_Rumble(ch, 0);
 			g_channels[ch].rumble_end_usec = 0;
+		}
+
+		if (g_channels[ch].spk_offset < g_channels[ch].spk_pcm.size()) {
+			int rem = g_channels[ch].spk_pcm.size() - g_channels[ch].spk_offset;
+			int chunk = MIN(20, rem);
+			uint8_t pkt[20] = {};
+			memcpy(pkt, g_channels[ch].spk_pcm.ptr() + g_channels[ch].spk_offset, chunk);
+			WPAD_SendStreamData(ch, pkt, 20);
+			g_channels[ch].spk_offset += chunk;
+			if (g_channels[ch].spk_offset >= g_channels[ch].spk_pcm.size()) {
+				g_channels[ch].spk_pcm.clear();
+				g_channels[ch].spk_offset = 0;
+			}
 		}
 
 		if (!now_connected) {
@@ -309,11 +325,37 @@ float WiiMote::get_ir_distance(int p_channel) const {
 	return ir.z;
 }
 
+Array WiiMote::get_ir_dots(int p_channel) const {
+	Array out;
+	if (!_valid_chan(p_channel)) return out;
+	ir_t ir;
+	WPAD_IR(p_channel, &ir);
+	for (int i = 0; i < 4; i++) {
+		if (ir.dot[i].visible) {
+			out.push_back(Vector2((float)ir.dot[i].rx, (float)ir.dot[i].ry));
+		}
+	}
+	return out;
+}
+
+void WiiMote::set_ir_resolution(int p_channel, int p_width, int p_height) {
+	if (_valid_chan(p_channel) && p_width > 0 && p_height > 0) {
+		WPAD_SetVRes(p_channel, (u32)p_width, (u32)p_height);
+	}
+}
+
 Vector3 WiiMote::get_acceleration(int p_channel) const {
 	if (!_valid_chan(p_channel)) return Vector3();
 	gforce_t gf;
 	WPAD_GForce(p_channel, &gf);
 	return Vector3(gf.x, gf.y, gf.z);
+}
+
+Vector3 WiiMote::get_raw_acceleration(int p_channel) const {
+	if (!_valid_chan(p_channel)) return Vector3();
+	vec3w_t accel;
+	WPAD_Accel(p_channel, &accel);
+	return Vector3((float)accel.x, (float)accel.y, (float)accel.z);
 }
 
 Vector3 WiiMote::get_orientation(int p_channel) const {
@@ -323,7 +365,33 @@ Vector3 WiiMote::get_orientation(int p_channel) const {
 	return Vector3(orient.pitch, orient.roll, orient.yaw);
 }
 
-Vector3 WiiMote::get_gyroscope(int p_channel) const { return Vector3(); }
+Vector2 WiiMote::get_tilt(int p_channel) const {
+	if (!_valid_chan(p_channel)) return Vector2();
+	gforce_t gf;
+	WPAD_GForce(p_channel, &gf);
+	return Vector2(CLAMP(gf.x, -1.0f, 1.0f), CLAMP(gf.y, -1.0f, 1.0f));
+}
+
+Vector3 WiiMote::get_gyroscope(int p_channel) const {
+	if (!_valid_chan(p_channel)) return Vector3();
+	WPADData *data = WPAD_Data(p_channel);
+	if (data && data->exp.type == EXP_MOTION_PLUS) {
+		return Vector3((float)data->exp.mp.rx, (float)data->exp.mp.ry, (float)data->exp.mp.rz);
+	}
+	return Vector3();
+}
+
+void WiiMote::set_motion_plus_enabled(int p_channel, bool p_enabled) {
+	if (_valid_chan(p_channel)) {
+		WPAD_SetMotionPlus(p_channel, p_enabled ? 1 : 0);
+	}
+}
+
+bool WiiMote::is_motion_plus_connected(int p_channel) const {
+	if (!_valid_chan(p_channel)) return false;
+	WPADData *data = WPAD_Data(p_channel);
+	return data && data->exp.type == EXP_MOTION_PLUS;
+}
 
 bool WiiMote::is_shaking(int p_channel, float p_threshold) const {
 	return get_acceleration(p_channel).length() >= p_threshold;
@@ -347,6 +415,39 @@ Vector3 WiiMote::get_nunchuk_acceleration(int p_channel) const {
 	return (exp.type == WPAD_EXP_NUNCHUK) ? Vector3(exp.nunchuk.gforce.x, exp.nunchuk.gforce.y, exp.nunchuk.gforce.z) : Vector3();
 }
 
+Vector3 WiiMote::get_nunchuk_orientation(int p_channel) const {
+	if (!_valid_chan(p_channel)) return Vector3();
+	expansion_t exp;
+	WPAD_Expansion(p_channel, &exp);
+	return (exp.type == WPAD_EXP_NUNCHUK) ? Vector3(exp.nunchuk.orient.pitch, exp.nunchuk.orient.roll, exp.nunchuk.orient.yaw) : Vector3();
+}
+
+bool WiiMote::is_nunchuk_shaking(int p_channel, float p_threshold) const {
+	return get_nunchuk_acceleration(p_channel).length() >= p_threshold;
+}
+
+bool WiiMote::is_classic_connected(int p_channel) const {
+	if (!_valid_chan(p_channel)) return false;
+	u32 type = 0;
+	if (WPAD_Probe(p_channel, &type) == WPAD_ERR_NONE && type == WPAD_EXP_CLASSIC) {
+		return true;
+	}
+	WPADData *data = WPAD_Data(p_channel);
+	return data && data->exp.type == WPAD_EXP_CLASSIC;
+}
+
+bool WiiMote::is_classic_button_pressed(int p_channel, int p_button) const {
+	return _valid_chan(p_channel) && (((g_channels[p_channel].buttons_held >> 16) & (uint32_t)p_button) != 0);
+}
+
+bool WiiMote::is_classic_button_just_pressed(int p_channel, int p_button) const {
+	return _valid_chan(p_channel) && (((g_channels[p_channel].buttons_down >> 16) & (uint32_t)p_button) != 0);
+}
+
+bool WiiMote::is_classic_button_just_released(int p_channel, int p_button) const {
+	return _valid_chan(p_channel) && (((g_channels[p_channel].buttons_up >> 16) & (uint32_t)p_button) != 0);
+}
+
 Vector2 WiiMote::get_classic_left_stick(int p_channel) const {
 	if (!_valid_chan(p_channel)) return Vector2();
 	expansion_t exp;
@@ -359,6 +460,13 @@ Vector2 WiiMote::get_classic_right_stick(int p_channel) const {
 	expansion_t exp;
 	WPAD_Expansion(p_channel, &exp);
 	return (exp.type == WPAD_EXP_CLASSIC) ? _normalize_joystick(exp.classic.rjs) : Vector2();
+}
+
+Vector2 WiiMote::get_classic_triggers(int p_channel) const {
+	if (!_valid_chan(p_channel)) return Vector2();
+	expansion_t exp;
+	WPAD_Expansion(p_channel, &exp);
+	return (exp.type == WPAD_EXP_CLASSIC) ? Vector2(CLAMP(exp.classic.l_shoulder, 0.0f, 1.0f), CLAMP(exp.classic.r_shoulder, 0.0f, 1.0f)) : Vector2();
 }
 
 bool WiiMote::is_gc_connected(int p_port) const {
@@ -408,7 +516,48 @@ void WiiMote::rumble_pulse(int p_channel, int p_duration_ms) {
 }
 
 void WiiMote::set_leds(int p_channel, int p_mask) { (void)p_channel; (void)p_mask; }
-void WiiMote::play_speaker_beep(int p_channel, int p_frequency_hz, int p_duration_ms) { (void)p_channel; (void)p_frequency_hz; (void)p_duration_ms; }
+
+void WiiMote::set_speaker_enabled(int p_channel, bool p_enabled) {
+	if (!_valid_chan(p_channel)) return;
+	g_channels[p_channel].spk_enabled = p_enabled;
+	WPAD_ControlSpeaker(p_channel, p_enabled ? 1 : 0);
+	if (!p_enabled) {
+		g_channels[p_channel].spk_pcm.clear();
+		g_channels[p_channel].spk_offset = 0;
+	}
+}
+
+void WiiMote::play_speaker_beep(int p_channel, int p_frequency_hz, int p_duration_ms) {
+	if (!_valid_chan(p_channel) || p_frequency_hz <= 0 || p_duration_ms <= 0) return;
+	if (!g_channels[p_channel].spk_enabled) {
+		set_speaker_enabled(p_channel, true);
+	}
+	const int sample_rate = 1200; // 20 bytes per 60Hz frame
+	int total = CLAMP((sample_rate * p_duration_ms) / 1000, 20, 4800);
+	if (g_channels[p_channel].spk_pcm.resize(total) != OK) {
+		return;
+	}
+	uint8_t *w = g_channels[p_channel].spk_pcm.ptrw();
+	for (int i = 0; i < total; i++) {
+		float phase = (float)(i * p_frequency_hz) / (float)sample_rate;
+		float s = Math::sin(phase * (float)(Math::PI * 2.0));
+		w[i] = (uint8_t)((int8_t)(s * 96.0f));
+	}
+	g_channels[p_channel].spk_offset = 0;
+}
+
+void WiiMote::play_speaker_pcm(int p_channel, const PackedByteArray &p_pcm) {
+	if (!_valid_chan(p_channel) || p_pcm.is_empty()) return;
+	if (!g_channels[p_channel].spk_enabled) {
+		set_speaker_enabled(p_channel, true);
+	}
+	g_channels[p_channel].spk_pcm.clear();
+	if (g_channels[p_channel].spk_pcm.resize(p_pcm.size()) != OK) {
+		return;
+	}
+	memcpy(g_channels[p_channel].spk_pcm.ptrw(), p_pcm.ptr(), p_pcm.size());
+	g_channels[p_channel].spk_offset = 0;
+}
 
 void WiiMote::set_ir_cursor_visible(bool p_visible) { g_ir_cursor_visible = p_visible; }
 bool WiiMote::is_ir_cursor_visible() const { return g_ir_cursor_visible; }
@@ -488,7 +637,10 @@ bool WiiMote::is_sd_mounted() const {
 	return cached == 1;
 }
 
-void WiiMote::return_to_loader() { exit(0); }
+void WiiMote::return_to_loader() {
+	WPAD_Shutdown();
+	exit(0);
+}
 void WiiMote::reboot_to_wii_menu() { SYS_ResetSystem(SYS_RETURNTOMENU, 0, 0); }
 void WiiMote::power_off() { SYS_ResetSystem(SYS_POWEROFF, 0, 0); }
 

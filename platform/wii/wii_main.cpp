@@ -196,5 +196,9 @@ int main(int argc, char *argv[]) {
 	}
 
 	Main::cleanup();
+#ifdef WII_ENABLED
+	WPAD_Shutdown();
+	exit(0);
+#endif
 	return 0;
 }

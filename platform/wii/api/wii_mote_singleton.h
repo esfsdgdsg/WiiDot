@@ -88,6 +88,24 @@ public:
 		EXT_MOTIONPLUS = 3,
 	};
 
+	enum ClassicButton {
+		CLASSIC_UP = 1 << 0,
+		CLASSIC_LEFT = 1 << 1,
+		CLASSIC_ZR = 1 << 2,
+		CLASSIC_X = 1 << 3,
+		CLASSIC_A = 1 << 4,
+		CLASSIC_Y = 1 << 5,
+		CLASSIC_B = 1 << 6,
+		CLASSIC_ZL = 1 << 7,
+		CLASSIC_R = 1 << 9,
+		CLASSIC_PLUS = 1 << 10,
+		CLASSIC_HOME = 1 << 11,
+		CLASSIC_MINUS = 1 << 12,
+		CLASSIC_L = 1 << 13,
+		CLASSIC_DOWN = 1 << 14,
+		CLASSIC_RIGHT = 1 << 15,
+	};
+
 	enum QualityPreset {
 		QUALITY_PERFORMANCE = 0,
 		QUALITY_BALANCED = 1,
@@ -117,18 +135,31 @@ public:
 	Vector2 get_ir_normalized(int p_channel = 0) const;
 	float get_ir_angle(int p_channel = 0) const;
 	float get_ir_distance(int p_channel = 0) const;
+	Array get_ir_dots(int p_channel = 0) const;
+	void set_ir_resolution(int p_channel, int p_width, int p_height);
 
 	// Motion / Accelerometer / MotionPlus Gyroscope
 	Vector3 get_acceleration(int p_channel = 0) const;
+	Vector3 get_raw_acceleration(int p_channel = 0) const;
 	Vector3 get_orientation(int p_channel = 0) const;
+	Vector2 get_tilt(int p_channel = 0) const;
 	Vector3 get_gyroscope(int p_channel = 0) const;
 	bool is_shaking(int p_channel = 0, float p_threshold = 1.8f) const;
+	void set_motion_plus_enabled(int p_channel, bool p_enabled);
+	bool is_motion_plus_connected(int p_channel = 0) const;
 
 	// Extensions (Nunchuk & Classic Controller)
 	Vector2 get_nunchuk_stick(int p_channel = 0) const;
 	Vector3 get_nunchuk_acceleration(int p_channel = 0) const;
+	Vector3 get_nunchuk_orientation(int p_channel = 0) const;
+	bool is_nunchuk_shaking(int p_channel = 0, float p_threshold = 1.8f) const;
+	bool is_classic_connected(int p_channel = 0) const;
+	bool is_classic_button_pressed(int p_channel, int p_button) const;
+	bool is_classic_button_just_pressed(int p_channel, int p_button) const;
+	bool is_classic_button_just_released(int p_channel, int p_button) const;
 	Vector2 get_classic_left_stick(int p_channel = 0) const;
 	Vector2 get_classic_right_stick(int p_channel = 0) const;
+	Vector2 get_classic_triggers(int p_channel = 0) const;
 
 	// GameCube Controller (Ports 0..3)
 	bool is_gc_connected(int p_port = 0) const;
@@ -143,7 +174,9 @@ public:
 	void set_rumble(int p_channel, bool p_enabled);
 	void rumble_pulse(int p_channel, int p_duration_ms);
 	void set_leds(int p_channel, int p_mask);
+	void set_speaker_enabled(int p_channel, bool p_enabled);
 	void play_speaker_beep(int p_channel, int p_frequency_hz = 880, int p_duration_ms = 120);
+	void play_speaker_pcm(int p_channel, const PackedByteArray &p_pcm);
 
 	// Custom IR Pointer Icon, Smoothing & Style
 	void set_ir_cursor_visible(bool p_visible);
@@ -184,4 +217,5 @@ public:
 VARIANT_ENUM_CAST(WiiMote::Button);
 VARIANT_ENUM_CAST(WiiMote::GCButton);
 VARIANT_ENUM_CAST(WiiMote::ExtensionType);
+VARIANT_ENUM_CAST(WiiMote::ClassicButton);
 VARIANT_ENUM_CAST(WiiMote::QualityPreset);
