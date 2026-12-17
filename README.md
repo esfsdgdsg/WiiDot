@@ -56,7 +56,7 @@ Download the latest **WiiDot Editor and Export Templates** .zip file from the **
 ---
 
 ### Progress
-<img width="800" height="64" alt="gemini-svg (1)" src="https://github.com/user-attachments/assets/980b7ef9-d584-461b-86b5-94487cc145e3" />
+<img width="400" height="32" alt="gemini-svg (1)" src="https://github.com/user-attachments/assets/980b7ef9-d584-461b-86b5-94487cc145e3" />
 
 - **Limited / Missing:** post-process bloom/LUTs.
 - **Implemented:** Most other core engine features are already in place.
