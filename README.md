@@ -55,7 +55,7 @@ Download the latest **WiiDot Editor and Export Templates** `.zip` file from the 
 ---
 
 ### Progress
-<img width="360" height="28" alt="gemini-svg" src="https://github.com/user-attachments/assets/bdddc7d9-52d6-43a5-a6b3-3f3b4e55a770" /><div align="center">
+<img width="360" height="28" alt="gemini-svg" src="https://github.com/user-attachments/assets/bdddc7d9-52d6-43a5-a6b3-3f3b4e55a770" />
 
 - **Limited / Missing:** Custom 3D shaders, real-time shadows, normal maps, and post-process bloom/LUTs.
 - **Implemented:** Most other core engine features are already in place.
