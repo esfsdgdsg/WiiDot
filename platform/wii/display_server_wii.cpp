@@ -1,4 +1,4 @@
-/**************************************************************************/
+﻿/**************************************************************************/
 /*  display_server_wii.cpp                                                */
 /**************************************************************************/
 /*                         This file is part of:                          */
@@ -980,6 +980,16 @@ static void _draw_stylebox_or_default(GXRendererWii &r_gx, Control *p_ctrl, cons
 	}
 }
 
+static bool _wii_btn_debounce_ok() {
+	static uint64_t last = 0;
+	uint64_t now = Engine::get_singleton() ? Engine::get_singleton()->get_frames_drawn() : 0;
+	if (last != 0 && now - last < 20) {
+		return false;
+	}
+	last = now ? now : 1;
+	return true;
+}
+
 static void _render_live_2d(Node *p_node, GXRendererWii &r_gx, bool p_ir_valid, const Vector2 &p_ir_pos, bool p_a_just_pressed, bool p_osk_active) {
 	if (!p_node) return;
 	if (ColorRect *cr = Object::cast_to<ColorRect>(p_node)) {
@@ -1212,6 +1222,10 @@ static void _render_live_2d(Node *p_node, GXRendererWii &r_gx, bool p_ir_valid, 
 		}
 	} else if (TextureButton *tbtn = Object::cast_to<TextureButton>(p_node)) {
 		if (tbtn->is_visible_in_tree()) {
+			// The engine emits "pressed" itself; stop Godot GUI from firing it a second time from the forwarded mouse click.
+			if (tbtn->get_mouse_filter() != Control::MOUSE_FILTER_IGNORE) {
+				tbtn->set_mouse_filter(Control::MOUSE_FILTER_IGNORE);
+			}
 			Rect2 rect = _ctrl_screen_rect(tbtn);
 			bool hovered = !p_osk_active && p_ir_valid && rect.has_point(p_ir_pos);
 			Ref<Texture2D> tex = hovered && tbtn->get_texture_hover().is_valid() ? tbtn->get_texture_hover() : tbtn->get_texture_normal();
@@ -1223,7 +1237,9 @@ static void _render_live_2d(Node *p_node, GXRendererWii &r_gx, bool p_ir_valid, 
 				r_gx.draw_rect_2d(rect, Color(0.20f, 0.24f, 0.30f, 0.9f) * mod);
 			}
 			if (hovered && p_a_just_pressed && !tbtn->is_disabled()) {
-				tbtn->call_deferred(SNAME("emit_signal"), SNAME("pressed"));
+				if (_wii_btn_debounce_ok()) {
+					tbtn->call_deferred(SNAME("emit_signal"), SNAME("pressed"));
+				}
 			}
 		}
 	} else if (TextureProgressBar *tpb = Object::cast_to<TextureProgressBar>(p_node)) {
@@ -1290,7 +1306,9 @@ static void _render_live_2d(Node *p_node, GXRendererWii &r_gx, bool p_ir_valid, 
 			float tx = rect.position.x + MAX(8.0f, (rect.size.x - tw) * 0.5f);
 			_draw_real_font_text(r_gx, fnt, fsz, Vector2(tx, rect.position.y + MAX(4.0f, (rect.size.y - (float)fsz) * 0.5f)), btn->get_text(), fc);
 			if (hovered && p_a_just_pressed && !btn->is_disabled()) {
-				btn->emit_signal("pressed");
+				if (_wii_btn_debounce_ok()) {
+					btn->call_deferred(SNAME("emit_signal"), SNAME("pressed"));
+				}
 			}
 		}
 	} else if (Label *lbl = Object::cast_to<Label>(p_node)) {
