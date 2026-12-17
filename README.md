@@ -1,4 +1,4 @@
-<div align="center">
+
 
   <img width="80" height="80" alt="watermark-removed-743553680-609f321e-7c35-4519-b683-455cead0a708" src="https://github.com/user-attachments/assets/b7155957-a27e-453e-bb78-9498a73b1846" />
 
@@ -50,9 +50,16 @@ Download the latest **WiiDot Editor and Export Templates** `.zip` file from the 
 
 ### Restrictions
 - **Memory:** The WiiDot compiled engine executes within the **24 MB (`MEM1`)** memory area of the Nintendo Wii. Embedded game data (contained within `game.pck`) is loaded into the **64 MB (`MEM2`)** area. To free up space on the Nintendo Wii (for games exceeding **24 MB** in size), disable the option **Packaging → Embed Pck In Dol** (`packaging/embed_pck_in_dol`) to transfer `game.pck` to a Wii SD card for storage.
-- **Early Alpha:** More complex Godot features including custom PC GLSL screen graphics, skeletal animation, and complex audio functionality along with intensive 3D content have yet to be fully tested and/or are unusable when running on Nintendo Wii devices.
+- **Early Alpha:** More complex Godot features including custom PC GLSL screen graphics, complex audio functionality along with intensive 3D content have yet to be fully tested and/or are unusable when running on Nintendo Wii devices.
 
 ---
+
+### Progress
+<img width="360" height="28" alt="gemini-svg" src="https://github.com/user-attachments/assets/bdddc7d9-52d6-43a5-a6b3-3f3b4e55a770" />
+
+- **Limited / Missing:** Custom 3D shaders, real-time shadows, normal maps, and post-process bloom/LUTs.
+- **Implemented:** Most other core engine features are already in place.
+- **Whats coming next?:** WiiU support by v0.5 if things go well.
 
 ## License
 
@@ -62,7 +69,7 @@ contributors; Copyright © 2007–2014 Juan Linietsky, Ariel Manzur). Godot's
 original copyright notice is preserved in `COPYRIGHT.txt` and its license text
 in `LICENSE.txt`.
 
-WiiDot's own additions — the `platform/wii` backend, the Wii export pipeline,
+WiiDot's own additions  the `platform/wii` backend, the Wii export pipeline,
 and the WiiMote singleton — are released under the same MIT License
 (Copyright © 2026 WiiDev87).
 
