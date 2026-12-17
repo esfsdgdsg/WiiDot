@@ -1,5 +1,6 @@
 
 
+
   <img width="80" height="80" alt="watermark-removed-743553680-609f321e-7c35-4519-b683-455cead0a708" src="https://github.com/user-attachments/assets/b7155957-a27e-453e-bb78-9498a73b1846" />
 
   <h1>WiiDot</h1>
@@ -14,32 +15,32 @@
 
 ## Overview
 
-WiiDot compiles **Godot’s 4.9-dev** runtime together with its GDScript virtual machine specifically for the Nintendo Wii’s PowerPC 750 processor using `devkitPPC` and `libogc`. Users do **not** require `devkitPPC` to be installed to enable game exports.
+WiiDot compiles **Godot’s 4.9-dev** runtime together with its GDScript virtual machine specifically for the Nintendo Wii’s PowerPC 750 processor using devkitPPC and libogc. Users do **not** need devkitPPC to be installed to enable game exports.
 
 ---
 
 ## Features
 
-- Runs GDScript code, and multiple Godot scenes (alongside 2D and 3D Godot Physics) directly on Nintendo Wii devices and Dolphin Emulator  no C++ or old-style SDKs needed.
-- Supports 3D models (loaded as `.glb` files) with auto-generated mip-maps, 2D sprites, `Polygon2D` shapes, `CPUParticles2D` and `CPUParticles3D`, along with FreeType TrueType/OpenType (`.ttf` / `.otf`) fonts all rendered using a **Modern TEV (Wii GX)** graphics system.
-- `WiiMote` class (accessible via `Engine.get_singleton("WiiMote")`) providing access to IR pointing, customisable cursor images, accelerometer, Nunchuk and Classic Controller functionality, rumble effects, and GameCube controllers (ports 0–3). Also provides real-time Display (FPS) and `MEM1`/`MEM2` debug overlay information, plus built-in support for using Godot’s `Button`, `CheckBox`, and `Slider` controls using both the WiiMote’s IR and `A` buttons.
-- Export directly to a self-contained `boot.dol` file (and optionally to a `game.pck` file for transfer to a Wii SD card) using the built-in Nintendo Wii export option (**Project → Export → Nintendo Wii**).
+- Runs GDScript code and multiple Godot scenes directly on Nintendo Wii devices and Dolphin Emulator
+- Supports 3D models (loaded as glb files) along with fonts all rendered using a **Modern TEV** graphics system.
+- WiiMote class (accessible via `Engine.get_singleton("WiiMote")`) providing access to IR pointing, accelerometer, Nunchuk and classic controller functionality and rumble effects, and GameCube controllers. plus built-in support for using Godot’s Button, CheckBox, and Slider controls using both the WiiMote’s IR and A buttons.
+- Export directly to a self-contained boot.dol file (and optionally to a game.pck file for transfer to a Wii SD card) using the built-in Nintendo Wii export option (**Project → Export → Nintendo Wii**).
 
 ---
 
 ## Getting Started
 
 ### 1. Download
-Download the latest **WiiDot Editor and Export Templates** `.zip` file from the **Releases** section and unzip these files.
+Download the latest **WiiDot Editor and Export Templates** .zip file from the **Releases** section and unzip these files.
 
 ### 2. Export
-1. Start up `WiiDot.exe`, then open or create a new project (choosing **Modern TEV** as the graphics system to use).
-2. Select **Project → Export → Add… → Nintendo Wii (Runnable)**.
-3. Finally, click on **Export Project…** to save your exported game as `boot.dol`. If SD card offloading has been selected, `game.pck` will also be in the folder.
+1. Start up WiiDot.exe (or the .appimage if using linux.) then open or create a new project
+2. Select **Project → Export → Add… → Nintendo Wii**.
+3. Finally, click on **Export Project…** to save your exported game as boot.dol. If SD card offloading has been selected, game.pck will also be in the folder.
 
 ### 3. Play
-- **To play on a real Nintendo Wii:** Copy both `boot.dol` (and `game.pck`, if SD card transfer has been selected) to the `sd:/apps/wiidot/` directory, then start up the **Homebrew Channel** to play your exported game.
-- **To play using Dolphin Emulator:** Simply open `boot.dol` in Dolphin.
+- **To play on a real Nintendo Wii:** Copy boot.dol to the sd:/apps/wiidot/ directory (And put game.pck into the main root folder of the usb. Which techincally only allows for one game per usb... but ill change that.) then start up the Homebrew Channel to play your exported game.
+- **To play using Dolphin Emulator:** Simply drag and drop boot.dol in Dolphin.
 
 ---
 
@@ -55,9 +56,9 @@ Download the latest **WiiDot Editor and Export Templates** `.zip` file from the 
 ---
 
 ### Progress
-<img width="360" height="28" alt="gemini-svg" src="https://github.com/user-attachments/assets/bdddc7d9-52d6-43a5-a6b3-3f3b4e55a770" />
+<img width="800" height="64" alt="gemini-svg (1)" src="https://github.com/user-attachments/assets/980b7ef9-d584-461b-86b5-94487cc145e3" />
 
-- **Limited / Missing:** Custom 3D shaders, real-time shadows, normal maps, and post-process bloom/LUTs.
+- **Limited / Missing:** post-process bloom/LUTs.
 - **Implemented:** Most other core engine features are already in place.
 - **Whats coming next?:** WiiU support by v0.5 if things go well.
 
