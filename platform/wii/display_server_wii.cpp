@@ -77,6 +77,7 @@
 #include "scene/resources/environment.h"
 #include "scene/resources/font.h"
 #include "scene/resources/material.h"
+#include "scene/resources/wii_material.h"
 #include "scene/resources/mesh.h"
 #include "scene/resources/sky.h"
 #include "scene/resources/style_box_flat.h"
@@ -267,6 +268,7 @@ struct DrawItem3D {
 	const PackedInt32Array *skinned_indices = nullptr;
 	GXRendererWii::MaterialState mat;
 	float cam_dist_sq = 0.0f;
+	bool cast_shadow = true;
 };
 
 static void _collect_lights_and_env(Node *p_node, Vector<GXRendererWii::LightInfo> &r_lights, GXRendererWii &r_gx, bool &r_found_env) {
@@ -405,6 +407,7 @@ static void _collect_lights_and_env(Node *p_node, Vector<GXRendererWii::LightInf
 				li.color = dl->get_color();
 				li.energy = dl->get_param(Light3D::PARAM_ENERGY);
 				li.specular = dl->get_param(Light3D::PARAM_SPECULAR);
+				li.shadow_enabled = dl->has_shadow();
 				r_lights.push_back(li);
 			}
 		} else if (SpotLight3D *sl = Object::cast_to<SpotLight3D>(p_node)) {
@@ -511,6 +514,10 @@ static void _extract_material(const Ref<Material> &p_mat, GXRendererWii::Materia
 		BaseMaterial3D::TextureFilter tf = bm->get_texture_filter();
 		r_ms.nearest_filter = (tf == BaseMaterial3D::TEXTURE_FILTER_NEAREST || tf == BaseMaterial3D::TEXTURE_FILTER_NEAREST_WITH_MIPMAPS || tf == BaseMaterial3D::TEXTURE_FILTER_NEAREST_WITH_MIPMAPS_ANISOTROPIC);
 		r_ms.texture_key = _ensure_gx_texture(bm->get_texture(BaseMaterial3D::TEXTURE_ALBEDO), r_gx);
+		if (bm->get_feature(BaseMaterial3D::FEATURE_NORMAL_MAPPING)) {
+			r_ms.normal_texture_key = _ensure_gx_texture(bm->get_texture(BaseMaterial3D::TEXTURE_NORMAL), r_gx);
+			r_ms.normal_scale = bm->get_normal_scale();
+		}
 
 		BaseMaterial3D::BillboardMode bb = bm->get_billboard_mode();
 		if (bb == BaseMaterial3D::BILLBOARD_ENABLED) {
@@ -548,6 +555,31 @@ static void _extract_material(const Ref<Material> &p_mat, GXRendererWii::Materia
 		if (sm->get_shader().is_valid() && sm->get_shader()->get_code().contains("unshaded")) {
 			r_ms.unshaded = true;
 		}
+	} else if (WiiMaterial *wm = Object::cast_to<WiiMaterial>(p_mat.ptr())) {
+		double t_sec = OS::get_singleton() ? ((double)OS::get_singleton()->get_ticks_usec() / 1000000.0) : 0.0;
+		r_ms.albedo = wm->get_albedo_color();
+		r_ms.texture_key = _ensure_gx_texture(wm->get_albedo_texture(), r_gx);
+		r_ms.normal_texture_key = _ensure_gx_texture(wm->get_normal_texture(), r_gx);
+		r_ms.normal_scale = wm->get_normal_scale();
+		r_ms.detail_texture_key = _ensure_gx_texture(wm->get_detail_texture(), r_gx);
+		r_ms.tev_combine_mode = (int)wm->get_tev_combine_mode();
+		r_ms.blend_mode = (int)wm->get_blend_mode();
+		r_ms.alpha_scissor_threshold = wm->get_alpha_scissor_threshold();
+		r_ms.alpha_scissor = (r_ms.blend_mode == WiiMaterial::BLEND_ALPHA_SCISSOR);
+		r_ms.transparent = (r_ms.blend_mode == WiiMaterial::BLEND_ALPHA || r_ms.blend_mode == WiiMaterial::BLEND_ADD || r_ms.blend_mode == WiiMaterial::BLEND_MUL || (r_ms.blend_mode == WiiMaterial::BLEND_OPAQUE && r_ms.albedo.a < 0.99f));
+		r_ms.cull_mode = (int)wm->get_cull_mode();
+		r_ms.uv_scale = wm->get_uv_scale();
+		r_ms.uv_offset = wm->get_uv_offset() + wm->get_uv_scroll_speed() * (float)t_sec;
+		r_ms.detail_uv_scale = wm->get_detail_uv_scale();
+		r_ms.detail_uv_offset = wm->get_detail_uv_offset() + wm->get_detail_scroll_speed() * (float)t_sec;
+		r_ms.emission = wm->get_emission_color() * wm->get_emission_energy();
+		r_ms.specular = wm->get_specular();
+		r_ms.roughness = wm->get_roughness();
+		r_ms.unshaded = wm->is_unshaded();
+		r_ms.no_depth_test = wm->is_no_depth_test();
+		r_ms.disable_fog = wm->is_disable_fog();
+		r_ms.nearest_filter = wm->is_nearest_filter();
+		r_ms.use_vertex_color = wm->is_use_vertex_color();
 	}
 }
 
@@ -567,6 +599,7 @@ static void _collect_3d_items(Node *p_node, GXRendererWii &r_gx, const Transform
 			if (mesh.is_valid()) {
 				Transform3D base_xform = mi->get_global_transform();
 				float dist_sq = base_xform.origin.distance_squared_to(p_cam_xform.origin);
+				bool cast_sh = (mi->get_cast_shadows_setting() != GeometryInstance3D::SHADOW_CASTING_SETTING_OFF);
 				Skeleton3D *skel = Object::cast_to<Skeleton3D>(mi->get_node_or_null(mi->get_skeleton_path()));
 				Ref<Skin> skin = mi->get_skin();
 				bool has_skin = (skel && skel->get_bone_count() > 0 && skin.is_valid());
@@ -607,6 +640,7 @@ static void _collect_3d_items(Node *p_node, GXRendererWii &r_gx, const Transform
 					DrawItem3D item;
 					item.xform = has_skin ? skel->get_global_transform() : base_xform;
 					item.cam_dist_sq = dist_sq;
+					item.cast_shadow = cast_sh;
 					_extract_material(mi->get_active_material(s), item.mat, r_gx, item.xform, p_cam_xform);
 
 					bool did_skin = false;
@@ -706,10 +740,12 @@ static void _collect_3d_items(Node *p_node, GXRendererWii &r_gx, const Transform
 				if (mesh.is_valid()) {
 					Transform3D xform = csg->get_global_transform() * ce.local_xf;
 					int scount = mesh->get_surface_count();
+					bool csg_sh = (csg->get_cast_shadows_setting() != GeometryInstance3D::SHADOW_CASTING_SETTING_OFF);
 					for (int s = 0; s < scount; s++) {
 						const Vector<GXRendererWii::Vertex3D> *tris = _get_surface_tris(mesh, s);
 						if (!tris || tris->is_empty()) continue;
 						DrawItem3D item;
+						item.cast_shadow = csg_sh;
 						item.xform = xform;
 						item.cam_dist_sq = xform.origin.distance_squared_to(p_cam_xform.origin);
 						item.verts_ptr = tris;
@@ -1580,28 +1616,43 @@ void DisplayServerWii::swap_buffers() {
 			float ortho_sz = cam->get_size();
 			bool keep_w = (cam->get_keep_aspect_mode() == Camera3D::KEEP_WIDTH);
 
-			gx_renderer.begin_3d(cam_xform, fov, near_p, far_p, is_ortho, ortho_sz, keep_w);
-
-			// Godot 3-pass pipeline: 1) Opaque, 2) 3D Skybox, 3) Back-to-front Transparent
-			if (g_mesh_cache.size() > 256) {
-				g_mesh_cache.clear();
-			}
-			if (g_skin_cache.size() > 64) {
-				g_skin_cache.clear();
-				g_skin_bone_map.clear();
-			}
-			if (g_roughness_cache.size() > 128) {
-				g_roughness_cache.clear();
-			}
-			if (g_failed_textures.size() > 128) {
-				g_failed_textures.clear();
-			}
-			if (g_particle_start_time.size() > 128) {
-				g_particle_start_time.clear();
-			}
+			if (g_mesh_cache.size() > 256) g_mesh_cache.clear();
+			if (g_skin_cache.size() > 64) { g_skin_cache.clear(); g_skin_bone_map.clear(); }
+			if (g_roughness_cache.size() > 128) g_roughness_cache.clear();
+			if (g_failed_textures.size() > 128) g_failed_textures.clear();
+			if (g_particle_start_time.size() > 128) g_particle_start_time.clear();
 			Vector<DrawItem3D> opaque_items;
 			Vector<DrawItem3D> transp_items;
 			_collect_3d_items(root, gx_renderer, cam_xform, opaque_items, transp_items);
+
+			// Realtime Shadow Pass (if main DirectionalLight3D has shadow_enabled)
+			bool has_shadow_light = false;
+			Vector3 shadow_dir(0.0f, -1.0f, 0.0f);
+			const Vector<GXRendererWii::LightInfo> &fl = gx_renderer.get_lights();
+			for (int li = 0; li < fl.size(); li++) {
+				if (fl[li].type == GXRendererWii::LIGHT_DIRECTIONAL && fl[li].shadow_enabled) {
+					has_shadow_light = true;
+					shadow_dir = fl[li].direction;
+					break;
+				}
+			}
+			if (has_shadow_light && !opaque_items.is_empty()) {
+				gx_renderer.begin_shadow_pass(cam_xform, shadow_dir, 16.0f);
+				for (int i = 0; i < opaque_items.size(); i++) {
+					const DrawItem3D &it = opaque_items[i];
+					if (!it.cast_shadow) continue;
+					if (!it.skinned_pos.is_empty()) {
+						gx_renderer.draw_shadow_caster_indexed_3d(it.xform, it.skinned_pos, it.skinned_indices);
+					} else {
+						gx_renderer.draw_shadow_caster_3d(it.xform, it.verts_ptr ? *it.verts_ptr : it.owned_verts);
+					}
+				}
+				gx_renderer.end_shadow_pass();
+			} else {
+				gx_renderer.clear_shadow_state();
+			}
+
+			gx_renderer.begin_3d(cam_xform, fov, near_p, far_p, is_ortho, ortho_sz, keep_w);
 
 			for (int i = 0; i < opaque_items.size(); i++) {
 				const DrawItem3D &it = opaque_items[i];

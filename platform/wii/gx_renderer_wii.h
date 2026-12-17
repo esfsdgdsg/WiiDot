@@ -74,6 +74,7 @@ public:
 		float specular = 0.5f;
 		float range = 10.0f;
 		float spot_angle_deg = 45.0f;
+		bool shadow_enabled = false;
 	};
 
 	struct TonemapState {
@@ -131,6 +132,13 @@ public:
 
 	struct MaterialState {
 		uint64_t texture_key = 0;
+		uint64_t normal_texture_key = 0;
+		float normal_scale = 1.0f;
+		uint64_t detail_texture_key = 0;
+		int tev_combine_mode = 0; // 0=MODULATE, 1=ADD, 2=BLEND, 3=DECAL, 4=REPLACE
+		int blend_mode = 0;       // 0=OPAQUE, 1=ALPHA, 2=ADD, 3=MUL, 4=ALPHA_SCISSOR
+		Vector2 detail_uv_scale = Vector2(1.0f, 1.0f);
+		Vector2 detail_uv_offset = Vector2(0.0f, 0.0f);
 		Color albedo = Color(1, 1, 1, 1);
 		Color emission = Color(0, 0, 0, 0);
 		float metallic = 0.0f;
@@ -183,12 +191,25 @@ private:
 	uint8_t active_spec_mask = 0;
 	float last_spec_shininess = -1.0f;
 
+	// Realtime shadow map (256x256 GX_TF_Z8) + Z-ramp (256x4 GX_TF_I8) + Normal bump light lookup (64x64 GX_TF_I8)
+	uint8_t *shadow_tex_buf = nullptr;
+	uint8_t *shadow_ramp_buf = nullptr;
+	uint8_t *normal_light_buf = nullptr;
+	bool shadow_active = false;
+	Transform3D shadow_light_view;
+	float shadow_half_extent = 16.0f;
+	float shadow_near = 1.0f;
+	float shadow_far = 65.0f;
+
 #ifdef WII_ENABLED
 	GXRModeObj *rmode = nullptr;
 	Mtx44 projection_3d;
 	Mtx44 projection_2d;
 	Mtx view_matrix;
 	Mtx view_rot_only;
+	GXTexObj shadow_tex_obj;
+	GXTexObj shadow_ramp_obj;
+	GXTexObj normal_light_obj;
 #endif
 
 	void _apply_quality_preset();
@@ -221,6 +242,7 @@ public:
 	void set_sky(const SkyState &p_sky) { sky_state = p_sky; }
 	void set_fog(bool p_enabled, float p_start, float p_end, const Color &p_color, bool p_exponential = false);
 	void set_lights(const Vector<LightInfo> &p_lights) { frame_lights = p_lights; }
+	const Vector<LightInfo> &get_lights() const { return frame_lights; }
 
 	bool has_texture(uint64_t p_key) const { return texture_cache.has(p_key); }
 	bool upload_texture(uint64_t p_key, const Ref<Image> &p_image);
@@ -228,6 +250,12 @@ public:
 
 	void begin_frame();
 	void end_frame();
+
+	void begin_shadow_pass(const Transform3D &p_camera_transform, const Vector3 &p_light_dir, float p_extent = 16.0f);
+	void draw_shadow_caster_3d(const Transform3D &p_model_transform, const Vector<Vertex3D> &p_vertices);
+	void draw_shadow_caster_indexed_3d(const Transform3D &p_model_transform, const Vector<Vector3> &p_pos, const PackedInt32Array *p_indices);
+	void end_shadow_pass();
+	void clear_shadow_state() { shadow_active = false; }
 
 	void begin_3d(const Transform3D &p_camera_transform, float p_fov_deg, float p_near, float p_far, bool p_ortho = false, float p_ortho_size = 10.0f, bool p_keep_width = false);
 	void draw_skybox();

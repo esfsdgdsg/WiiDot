@@ -180,6 +180,48 @@ bool GXRendererWii::initialize(const Config &p_config) {
 	GX_SetDispCopyGamma(GX_GM_1_0);
 
 	guOrtho(projection_2d, 0.0f, (f32)config.height, 0.0f, (f32)config.width, 0.0f, 300.0f);
+
+	// Allocate 256x256 Z8 shadow map, 256x4 Z ramp, and 64x64 normal-bump light map
+	shadow_tex_buf = (uint8_t *)memalign(WII_DMA_ALIGN, 256 * 256);
+	if (shadow_tex_buf) {
+		memset(shadow_tex_buf, 0xFF, 256 * 256);
+		DCFlushRange(shadow_tex_buf, 256 * 256);
+		GX_InitTexObj(&shadow_tex_obj, shadow_tex_buf, 256, 256, GX_TF_I8, GX_CLAMP, GX_CLAMP, GX_FALSE);
+		GX_InitTexObjLOD(&shadow_tex_obj, GX_NEAR, GX_NEAR, 0.0f, 0.0f, 0.0f, GX_FALSE, GX_FALSE, GX_ANISO_1);
+	}
+	shadow_ramp_buf = (uint8_t *)memalign(WII_DMA_ALIGN, 256 * 4);
+	if (shadow_ramp_buf) {
+		for (int y = 0; y < 4; y++) {
+			for (int x = 0; x < 256; x++) {
+				int tx = x >> 3;
+				int bx = x & 7;
+				shadow_ramp_buf[tx * 32 + y * 8 + bx] = (u8)x;
+			}
+		}
+		DCFlushRange(shadow_ramp_buf, 256 * 4);
+		GX_InitTexObj(&shadow_ramp_obj, shadow_ramp_buf, 256, 4, GX_TF_I8, GX_CLAMP, GX_CLAMP, GX_FALSE);
+		GX_InitTexObjLOD(&shadow_ramp_obj, GX_NEAR, GX_NEAR, 0.0f, 0.0f, 0.0f, GX_FALSE, GX_FALSE, GX_ANISO_1);
+	}
+	normal_light_buf = (uint8_t *)memalign(WII_DMA_ALIGN, 64 * 64);
+	if (normal_light_buf) {
+		for (int y = 0; y < 64; y++) {
+			float ny = ((float)y / 63.0f) * 2.0f - 1.0f;
+			for (int x = 0; x < 64; x++) {
+				float nx = ((float)x / 63.0f) * 2.0f - 1.0f;
+				float nz = Math::sqrt(MAX(0.0f, 1.0f - MIN(1.0f, nx * nx + ny * ny)));
+				// Directional hemisphere + highlight response for GX indirect bump mapping
+				float val = CLAMP(0.45f + 0.55f * (nz * 0.85f + (-ny) * 0.35f + nx * 0.25f), 0.20f, 1.0f);
+				int tx = x >> 3;
+				int ty = y >> 2;
+				int bx = x & 7;
+				int by = y & 3;
+				normal_light_buf[(ty * 8 + tx) * 32 + by * 8 + bx] = (u8)(val * 255.0f);
+			}
+		}
+		DCFlushRange(normal_light_buf, 64 * 64);
+		GX_InitTexObj(&normal_light_obj, normal_light_buf, 64, 64, GX_TF_I8, GX_CLAMP, GX_CLAMP, GX_FALSE);
+	}
+
 	_setup_gx_vertex_formats();
 	_setup_gx_fog();
 #endif
@@ -549,6 +591,9 @@ void GXRendererWii::shutdown() {
 	clear_textures();
 #ifdef WII_ENABLED
 	GX_DrawDone();
+	if (shadow_tex_buf) { free(shadow_tex_buf); shadow_tex_buf = nullptr; }
+	if (shadow_ramp_buf) { free(shadow_ramp_buf); shadow_ramp_buf = nullptr; }
+	if (normal_light_buf) { free(normal_light_buf); normal_light_buf = nullptr; }
 	if (gp_fifo) {
 		free(gp_fifo);
 		gp_fifo = nullptr;
@@ -618,6 +663,138 @@ void GXRendererWii::end_frame() {
 		VIDEO_WaitVSync();
 	}
 	last_frame_ticks = gettime();
+#endif
+}
+
+void GXRendererWii::begin_shadow_pass(const Transform3D &p_camera_transform, const Vector3 &p_light_dir, float p_extent) {
+	shadow_active = false;
+	if (!config.enable_3d || !shadow_tex_buf || !shadow_ramp_buf) {
+		return;
+	}
+#ifdef WII_ENABLED
+	shadow_half_extent = MAX(4.0f, p_extent);
+	shadow_near = 1.0f;
+	shadow_far = 65.0f;
+
+	Vector3 ldir = p_light_dir.length_squared() > 0.0001f ? p_light_dir.normalized() : Vector3(0.0f, -1.0f, 0.0f);
+	Vector3 cam_fwd = -p_camera_transform.basis.get_column(2);
+	Vector3 focus = p_camera_transform.origin + cam_fwd * (shadow_half_extent * 0.45f);
+	Vector3 eye = focus - ldir * 30.0f;
+	Vector3 up = (Math::abs(ldir.y) > 0.98f) ? Vector3(0.0f, 0.0f, 1.0f) : Vector3(0.0f, 1.0f, 0.0f);
+	shadow_light_view = Transform3D(Basis::looking_at(ldir, up), eye).affine_inverse();
+
+	Mtx44 sproj;
+	guOrtho(sproj, shadow_half_extent, -shadow_half_extent, -shadow_half_extent, shadow_half_extent, shadow_near, shadow_far);
+	GX_LoadProjectionMtx(sproj, GX_ORTHOGRAPHIC);
+	GX_SetViewport(0.0f, 0.0f, 256.0f, 256.0f, 0.0f, 1.0f);
+	GX_SetScissor(0, 0, 256, 256);
+	GX_SetColorUpdate(GX_FALSE);
+	GX_SetAlphaUpdate(GX_FALSE);
+	GX_SetZCompLoc(GX_TRUE);
+	GX_SetAlphaCompare(GX_ALWAYS, 0, GX_AOP_AND, GX_ALWAYS, 0);
+	GX_SetZMode(GX_TRUE, GX_LEQUAL, GX_TRUE);
+	GX_SetCullMode(GX_CULL_FRONT);
+	GX_SetBlendMode(GX_BM_NONE, GX_BL_ONE, GX_BL_ZERO, GX_LO_CLEAR);
+	GX_SetNumChans(1);
+	GX_SetChanCtrl(GX_COLOR0A0, GX_DISABLE, GX_SRC_REG, GX_SRC_VTX, GX_LIGHTNULL, GX_DF_NONE, GX_AF_NONE);
+	GX_SetNumTexGens(0);
+	GX_SetNumIndStages(0);
+	GX_SetNumTevStages(1);
+	GX_SetTevOrder(GX_TEVSTAGE0, GX_TEXCOORDNULL, GX_TEXMAP_NULL, GX_COLOR0A0);
+	GX_SetTevOp(GX_TEVSTAGE0, GX_PASSCLR);
+	GX_SetCurrentMtx(GX_PNMTX0);
+#endif
+}
+
+void GXRendererWii::draw_shadow_caster_3d(const Transform3D &p_model_transform, const Vector<Vertex3D> &p_vertices) {
+	if (!config.enable_3d || p_vertices.is_empty()) {
+		return;
+	}
+#ifdef WII_ENABLED
+	Transform3D mv_xf = shadow_light_view * p_model_transform;
+	Mtx mv;
+	const Basis &b = mv_xf.basis;
+	const Vector3 &o = mv_xf.origin;
+	mv[0][0] = b.rows[0][0]; mv[0][1] = b.rows[0][1]; mv[0][2] = b.rows[0][2]; mv[0][3] = o.x;
+	mv[1][0] = b.rows[1][0]; mv[1][1] = b.rows[1][1]; mv[1][2] = b.rows[1][2]; mv[1][3] = o.y;
+	mv[2][0] = b.rows[2][0]; mv[2][1] = b.rows[2][1]; mv[2][2] = b.rows[2][2]; mv[2][3] = o.z;
+	GX_LoadPosMtxImm(mv, GX_PNMTX0);
+
+	const int max_batch = 12000;
+	int total = p_vertices.size();
+	const Vertex3D *vp = p_vertices.ptr();
+	for (int offset = 0; offset < total; offset += max_batch) {
+		int count = MIN(max_batch, total - offset);
+		GX_Begin(GX_TRIANGLES, GX_VTXFMT0, (u16)count);
+		for (int i = offset; i < offset + count; i++) {
+			const Vertex3D &v = vp[i];
+			GX_Position3f32(v.position.x, v.position.y, v.position.z);
+			GX_Normal3f32(0.0f, 1.0f, 0.0f);
+			GX_Color4u8(255, 255, 255, 255);
+			GX_TexCoord2f32(0.0f, 0.0f);
+		}
+		GX_End();
+		if (total > max_batch) {
+			GX_Flush();
+		}
+	}
+#endif
+}
+
+void GXRendererWii::draw_shadow_caster_indexed_3d(const Transform3D &p_model_transform, const Vector<Vector3> &p_pos, const PackedInt32Array *p_indices) {
+	if (!config.enable_3d || p_pos.is_empty()) {
+		return;
+	}
+#ifdef WII_ENABLED
+	Transform3D mv_xf = shadow_light_view * p_model_transform;
+	Mtx mv;
+	const Basis &b = mv_xf.basis;
+	const Vector3 &o = mv_xf.origin;
+	mv[0][0] = b.rows[0][0]; mv[0][1] = b.rows[0][1]; mv[0][2] = b.rows[0][2]; mv[0][3] = o.x;
+	mv[1][0] = b.rows[1][0]; mv[1][1] = b.rows[1][1]; mv[1][2] = b.rows[1][2]; mv[1][3] = o.y;
+	mv[2][0] = b.rows[2][0]; mv[2][1] = b.rows[2][1]; mv[2][2] = b.rows[2][2]; mv[2][3] = o.z;
+	GX_LoadPosMtxImm(mv, GX_PNMTX0);
+
+	int vcount = p_pos.size();
+	const Vector3 *pp = p_pos.ptr();
+	const int max_batch = 12000;
+	if (p_indices && !p_indices->is_empty()) {
+		int total = (p_indices->size() / 3) * 3;
+		const int32_t *ip = p_indices->ptr();
+		for (int offset = 0; offset < total; offset += max_batch) {
+			int count = MIN(max_batch, total - offset);
+			GX_Begin(GX_TRIANGLES, GX_VTXFMT0, (u16)count);
+			for (int i = offset; i < offset + count; i++) {
+				int idx = ip[i];
+				if ((unsigned)idx >= (unsigned)vcount) idx = 0;
+				const Vector3 &p = pp[idx];
+				GX_Position3f32(p.x, p.y, p.z);
+				GX_Normal3f32(0.0f, 1.0f, 0.0f);
+				GX_Color4u8(255, 255, 255, 255);
+				GX_TexCoord2f32(0.0f, 0.0f);
+			}
+			GX_End();
+			GX_Flush();
+		}
+	}
+#endif
+}
+
+void GXRendererWii::end_shadow_pass() {
+#ifdef WII_ENABLED
+	if (shadow_tex_buf) {
+		GX_SetTexCopySrc(0, 0, 256, 256);
+		GX_SetTexCopyDst(256, 256, GX_TF_Z8, GX_FALSE);
+		GX_CopyTex(shadow_tex_buf, GX_TRUE);
+		GX_PixModeSync();
+		GX_InvalidateTexAll();
+		shadow_active = true;
+	}
+	GX_SetViewport(0.0f, 0.0f, (f32)rmode->fbWidth, (f32)rmode->efbHeight, 0.0f, 1.0f);
+	GX_SetScissor(0, 0, (u32)rmode->fbWidth, (u32)rmode->efbHeight);
+	GX_SetColorUpdate(GX_TRUE);
+	GX_SetAlphaUpdate(GX_TRUE);
+	GX_SetNumTexGens(1);
 #endif
 }
 
@@ -1096,19 +1273,169 @@ void GXRendererWii::draw_mesh_3d(const Transform3D &p_model_transform, const Vec
 
 	_bind_texture(p_mat.texture_key, p_mat.nearest_filter);
 
-	// Build TEV stage chain: Stage 0 = Diffuse*Tex, optional Stage 1 = +Specular, optional Stage 2 = +Emission
+	// Build dynamic TEV stage chain:
+	// Stage 0 = Albedo * VertexLight
+	// Optional Detail stage = Detail texture combined via tev_combine_mode
+	// Optional Normal Map stage = Indirect bump lighting via GX_INDTEXSTAGE0
+	// Optional Specular stage = +RASC (COLOR1A1)
+	// Optional Shadow stages = Z8 depth compare against DirectionalLight shadow map
+	// Optional Emission stage = +KCOLOR0
 	int stages = 1;
-	if (use_spec) {
-		GX_SetTevOrder(GX_TEVSTAGE1, GX_TEXCOORDNULL, GX_TEXMAP_NULL, GX_COLOR1A1);
-		GX_SetTevColorIn(GX_TEVSTAGE1, GX_CC_ZERO, GX_CC_RASC, GX_CC_ONE, GX_CC_CPREV);
-		GX_SetTevColorOp(GX_TEVSTAGE1, GX_TEV_ADD, GX_TB_ZERO, GX_CS_SCALE_1, GX_TRUE, GX_TEVPREV);
-		GX_SetTevAlphaIn(GX_TEVSTAGE1, GX_CA_ZERO, GX_CA_ZERO, GX_CA_ZERO, GX_CA_APREV);
-		GX_SetTevAlphaOp(GX_TEVSTAGE1, GX_TEV_ADD, GX_TB_ZERO, GX_CS_SCALE_1, GX_TRUE, GX_TEVPREV);
-		stages = 2;
+	int num_texgens = 1;
+	int num_ind = 0;
+	GX_SetTevDirect(GX_TEVSTAGE0);
+
+	bool has_detail = (p_mat.detail_texture_key != 0 && texture_cache.has(p_mat.detail_texture_key));
+	if (has_detail) {
+		TexEntry &dte = texture_cache[p_mat.detail_texture_key];
+		GX_LoadTexObj(p_mat.nearest_filter ? &dte.tex_obj_near : &dte.tex_obj, GX_TEXMAP1);
+		Mtx dmtx = {
+			{ p_mat.detail_uv_scale.x, 0.0f, 0.0f, p_mat.detail_uv_offset.x },
+			{ 0.0f, p_mat.detail_uv_scale.y, 0.0f, p_mat.detail_uv_offset.y },
+			{ 0.0f, 0.0f, 1.0f, 0.0f }
+		};
+		GX_LoadTexMtxImm(dmtx, GX_TEXMTX0, GX_MTX2x4);
+		GX_SetTexCoordGen(GX_TEXCOORD1, GX_TG_MTX2x4, GX_TG_TEX0, GX_TEXMTX0);
+		num_texgens = 2;
+
+		u8 st = (u8)stages++;
+		GX_SetTevDirect(st);
+		GX_SetTevSwapMode(st, GX_TEV_SWAP0, GX_TEV_SWAP0);
+		GX_SetTevOrder(st, GX_TEXCOORD1, GX_TEXMAP1, GX_COLORNULL);
+		switch (p_mat.tev_combine_mode) {
+			case 1: // ADD
+				GX_SetTevColorIn(st, GX_CC_TEXC, GX_CC_ZERO, GX_CC_ZERO, GX_CC_CPREV);
+				GX_SetTevColorOp(st, GX_TEV_ADD, GX_TB_ZERO, GX_CS_SCALE_1, GX_TRUE, GX_TEVPREV);
+				GX_SetTevAlphaIn(st, GX_CA_ZERO, GX_CA_ZERO, GX_CA_ZERO, GX_CA_APREV);
+				GX_SetTevAlphaOp(st, GX_TEV_ADD, GX_TB_ZERO, GX_CS_SCALE_1, GX_TRUE, GX_TEVPREV);
+				break;
+			case 2: // BLEND
+			case 3: // DECAL
+				GX_SetTevColorIn(st, GX_CC_CPREV, GX_CC_TEXC, GX_CC_TEXA, GX_CC_ZERO);
+				GX_SetTevColorOp(st, GX_TEV_ADD, GX_TB_ZERO, GX_CS_SCALE_1, GX_TRUE, GX_TEVPREV);
+				GX_SetTevAlphaIn(st, GX_CA_ZERO, GX_CA_ZERO, GX_CA_ZERO, GX_CA_APREV);
+				GX_SetTevAlphaOp(st, GX_TEV_ADD, GX_TB_ZERO, GX_CS_SCALE_1, GX_TRUE, GX_TEVPREV);
+				break;
+			case 4: // REPLACE
+				GX_SetTevColorIn(st, GX_CC_ZERO, GX_CC_ZERO, GX_CC_ZERO, GX_CC_TEXC);
+				GX_SetTevColorOp(st, GX_TEV_ADD, GX_TB_ZERO, GX_CS_SCALE_1, GX_TRUE, GX_TEVPREV);
+				GX_SetTevAlphaIn(st, GX_CA_ZERO, GX_CA_ZERO, GX_CA_ZERO, GX_CA_TEXA);
+				GX_SetTevAlphaOp(st, GX_TEV_ADD, GX_TB_ZERO, GX_CS_SCALE_1, GX_TRUE, GX_TEVPREV);
+				break;
+			default: // 0 = MODULATE
+				GX_SetTevColorIn(st, GX_CC_ZERO, GX_CC_CPREV, GX_CC_TEXC, GX_CC_ZERO);
+				GX_SetTevColorOp(st, GX_TEV_ADD, GX_TB_ZERO, GX_CS_SCALE_1, GX_TRUE, GX_TEVPREV);
+				GX_SetTevAlphaIn(st, GX_CA_ZERO, GX_CA_APREV, GX_CA_TEXA, GX_CA_ZERO);
+				GX_SetTevAlphaOp(st, GX_TEV_ADD, GX_TB_ZERO, GX_CS_SCALE_1, GX_TRUE, GX_TEVPREV);
+				break;
+		}
 	}
 
-	if (has_emission) {
-		u8 em_stage = (stages == 2) ? GX_TEVSTAGE2 : GX_TEVSTAGE1;
+	bool has_normal = (!p_mat.unshaded && p_mat.normal_texture_key != 0 && normal_light_buf && texture_cache.has(p_mat.normal_texture_key));
+	if (has_normal) {
+		TexEntry &nte = texture_cache[p_mat.normal_texture_key];
+		GX_LoadTexObj(p_mat.nearest_filter ? &nte.tex_obj_near : &nte.tex_obj, GX_TEXMAP2);
+		GX_LoadTexObj(&normal_light_obj, GX_TEXMAP3);
+
+		// Generate sphere-mapped normal UV in [0,1] from view-space vertex normal
+		Mtx nmtx = {
+			{ 0.45f, 0.0f, 0.0f, 0.5f },
+			{ 0.0f, -0.45f, 0.0f, 0.5f },
+			{ 0.0f, 0.0f, 0.0f, 1.0f }
+		};
+		GX_LoadTexMtxImm(nmtx, GX_TEXMTX3, GX_MTX2x4);
+		GX_SetTexCoordGen(GX_TEXCOORD3, GX_TG_MTX2x4, GX_TG_NRM, GX_TEXMTX3);
+		num_texgens = MAX(num_texgens, 4);
+
+		float ns = CLAMP(p_mat.normal_scale * 0.28f, -0.95f, 0.95f);
+		f32 ind_mtx[2][3] = { { ns, 0.0f, 0.0f }, { 0.0f, ns, 0.0f } };
+		GX_SetIndTexMatrix(GX_ITM_0, ind_mtx, 0);
+		GX_SetIndTexOrder(GX_INDTEXSTAGE0, GX_TEXCOORD0, GX_TEXMAP2);
+		GX_SetIndTexCoordScale(GX_INDTEXSTAGE0, GX_ITS_1, GX_ITS_1);
+		num_ind = 1;
+
+		u8 st = (u8)stages++;
+		GX_SetTevSwapMode(st, GX_TEV_SWAP0, GX_TEV_SWAP0);
+		GX_SetTevOrder(st, GX_TEXCOORD3, GX_TEXMAP3, GX_COLORNULL);
+		GX_SetTevIndirect(st, GX_INDTEXSTAGE0, GX_ITF_8, GX_ITB_ST, GX_ITM_0, GX_ITW_OFF, GX_ITW_OFF, GX_FALSE, GX_FALSE, GX_ITBA_OFF);
+		// Perturbed surface shading: CPREV * TEXC (boosted slightly with CS_SCALE_2 or blended)
+		GX_SetTevColorIn(st, GX_CC_ZERO, GX_CC_CPREV, GX_CC_TEXC, GX_CC_ZERO);
+		GX_SetTevColorOp(st, GX_TEV_ADD, GX_TB_ZERO, GX_CS_SCALE_1, GX_TRUE, GX_TEVPREV);
+		GX_SetTevAlphaIn(st, GX_CA_ZERO, GX_CA_ZERO, GX_CA_ZERO, GX_CA_APREV);
+		GX_SetTevAlphaOp(st, GX_TEV_ADD, GX_TB_ZERO, GX_CS_SCALE_1, GX_TRUE, GX_TEVPREV);
+	}
+
+	if (use_spec) {
+		u8 st = (u8)stages++;
+		GX_SetTevDirect(st);
+		GX_SetTevOrder(st, GX_TEXCOORDNULL, GX_TEXMAP_NULL, GX_COLOR1A1);
+		GX_SetTevColorIn(st, GX_CC_ZERO, GX_CC_RASC, GX_CC_ONE, GX_CC_CPREV);
+		GX_SetTevColorOp(st, GX_TEV_ADD, GX_TB_ZERO, GX_CS_SCALE_1, GX_TRUE, GX_TEVPREV);
+		GX_SetTevAlphaIn(st, GX_CA_ZERO, GX_CA_ZERO, GX_CA_ZERO, GX_CA_APREV);
+		GX_SetTevAlphaOp(st, GX_TEV_ADD, GX_TB_ZERO, GX_CS_SCALE_1, GX_TRUE, GX_TEVPREV);
+	}
+
+	if (shadow_active && !p_mat.unshaded && !p_mat.transparent && stages + 3 <= 16) {
+		Transform3D lmv = shadow_light_view * p_model_transform;
+		const Basis &lb = lmv.basis;
+		const Vector3 &lo = lmv.origin;
+		float sc = 1.0f / (2.0f * shadow_half_extent);
+		Mtx suv = {
+			{ lb.rows[0][0] * sc, lb.rows[0][1] * sc, lb.rows[0][2] * sc, lo.x * sc + 0.5f },
+			{ -lb.rows[1][0] * sc, -lb.rows[1][1] * sc, -lb.rows[1][2] * sc, -lo.y * sc + 0.5f },
+			{ 0.0f, 0.0f, 0.0f, 1.0f }
+		};
+		float z_inv = 1.0f / MAX(1.0f, shadow_far - shadow_near);
+		float bias = 0.015f;
+		Mtx szm = {
+			{ -lb.rows[2][0] * z_inv, -lb.rows[2][1] * z_inv, -lb.rows[2][2] * z_inv, (-lo.z - shadow_near) * z_inv - bias },
+			{ 0.0f, 0.0f, 0.0f, 0.5f },
+			{ 0.0f, 0.0f, 0.0f, 1.0f }
+		};
+		GX_LoadTexMtxImm(suv, GX_TEXMTX4, GX_MTX2x4);
+		GX_LoadTexMtxImm(szm, GX_TEXMTX5, GX_MTX2x4);
+		GX_SetTexCoordGen(GX_TEXCOORD4, GX_TG_MTX2x4, GX_TG_POS, GX_TEXMTX4);
+		GX_SetTexCoordGen(GX_TEXCOORD5, GX_TG_MTX2x4, GX_TG_POS, GX_TEXMTX5);
+		num_texgens = MAX(num_texgens, 6);
+
+		GX_LoadTexObj(&shadow_tex_obj, GX_TEXMAP4);
+		GX_LoadTexObj(&shadow_ramp_obj, GX_TEXMAP5);
+
+		GXColor sh_col = { 120, 120, 120, 255 };
+		GX_SetTevKColor(GX_KCOLOR1, sh_col);
+
+		u8 s0 = (u8)stages++;
+		GX_SetTevDirect(s0);
+		GX_SetTevSwapMode(s0, GX_TEV_SWAP0, GX_TEV_SWAP0);
+		GX_SetTevOrder(s0, GX_TEXCOORD4, GX_TEXMAP4, GX_COLORNULL);
+		GX_SetTevColorIn(s0, GX_CC_ZERO, GX_CC_ZERO, GX_CC_ZERO, GX_CC_TEXC);
+		GX_SetTevColorOp(s0, GX_TEV_ADD, GX_TB_ZERO, GX_CS_SCALE_1, GX_TRUE, GX_TEVREG0);
+		GX_SetTevAlphaIn(s0, GX_CA_ZERO, GX_CA_ZERO, GX_CA_ZERO, GX_CA_APREV);
+		GX_SetTevAlphaOp(s0, GX_TEV_ADD, GX_TB_ZERO, GX_CS_SCALE_1, GX_TRUE, GX_TEVPREV);
+
+		u8 s1 = (u8)stages++;
+		GX_SetTevDirect(s1);
+		GX_SetTevSwapMode(s1, GX_TEV_SWAP0, GX_TEV_SWAP0);
+		GX_SetTevKColorSel(s1, GX_TEV_KCSEL_K1);
+		GX_SetTevOrder(s1, GX_TEXCOORD5, GX_TEXMAP5, GX_COLORNULL);
+		GX_SetTevColorIn(s1, GX_CC_C0, GX_CC_TEXC, GX_CC_ONE, GX_CC_KONST);
+		GX_SetTevColorOp(s1, GX_TEV_COMP_R8_GT, GX_TB_ZERO, GX_CS_SCALE_1, GX_TRUE, GX_TEVREG0);
+		GX_SetTevAlphaIn(s1, GX_CA_ZERO, GX_CA_ZERO, GX_CA_ZERO, GX_CA_APREV);
+		GX_SetTevAlphaOp(s1, GX_TEV_ADD, GX_TB_ZERO, GX_CS_SCALE_1, GX_TRUE, GX_TEVPREV);
+
+		u8 s2 = (u8)stages++;
+		GX_SetTevDirect(s2);
+		GX_SetTevSwapMode(s2, GX_TEV_SWAP0, GX_TEV_SWAP0);
+		GX_SetTevOrder(s2, GX_TEXCOORDNULL, GX_TEXMAP_NULL, GX_COLORNULL);
+		GX_SetTevColorIn(s2, GX_CC_ZERO, GX_CC_CPREV, GX_CC_C0, GX_CC_ZERO);
+		GX_SetTevColorOp(s2, GX_TEV_ADD, GX_TB_ZERO, GX_CS_SCALE_1, GX_TRUE, GX_TEVPREV);
+		GX_SetTevAlphaIn(s2, GX_CA_ZERO, GX_CA_ZERO, GX_CA_ZERO, GX_CA_APREV);
+		GX_SetTevAlphaOp(s2, GX_TEV_ADD, GX_TB_ZERO, GX_CS_SCALE_1, GX_TRUE, GX_TEVPREV);
+	}
+
+	if (has_emission && stages < 16) {
+		u8 em_stage = (u8)stages++;
+		GX_SetTevDirect(em_stage);
 		GXColor kcol = {
 			(u8)(CLAMP(p_mat.emission.r, 0.0f, 1.0f) * 255.0f),
 			(u8)(CLAMP(p_mat.emission.g, 0.0f, 1.0f) * 255.0f),
@@ -1124,13 +1451,14 @@ void GXRendererWii::draw_mesh_3d(const Transform3D &p_model_transform, const Vec
 		GX_SetTevColorOp(em_stage, GX_TEV_ADD, GX_TB_ZERO, GX_CS_SCALE_1, GX_TRUE, GX_TEVPREV);
 		GX_SetTevAlphaIn(em_stage, GX_CA_ZERO, GX_CA_ZERO, GX_CA_ZERO, GX_CA_APREV);
 		GX_SetTevAlphaOp(em_stage, GX_TEV_ADD, GX_TB_ZERO, GX_CS_SCALE_1, GX_TRUE, GX_TEVPREV);
-		stages++;
 	}
+	GX_SetNumTexGens((u8)num_texgens);
+	GX_SetNumIndStages((u8)num_ind);
 	GX_SetNumTevStages((u8)stages);
 
 	u8 z_test = p_mat.no_depth_test ? GX_FALSE : GX_TRUE;
 
-	if (p_mat.alpha_scissor) {
+	if (p_mat.alpha_scissor || p_mat.blend_mode == 4) {
 		// Cutout alpha: depth compare AFTER texturing so discarded pixels never write Z
 		u8 ref = (u8)(CLAMP(p_mat.alpha_scissor_threshold, 0.0f, 1.0f) * 255.0f);
 		GX_SetColorUpdate(GX_TRUE);
@@ -1141,7 +1469,19 @@ void GXRendererWii::draw_mesh_3d(const Transform3D &p_model_transform, const Vec
 		_submit_verts(p_vertices, p_mat);
 		GX_SetAlphaCompare(GX_ALWAYS, 0, GX_AOP_AND, GX_ALWAYS, 0);
 		GX_SetZCompLoc(GX_TRUE);
-	} else if (p_mat.transparent) {
+	} else if (p_mat.blend_mode == 2 || p_mat.blend_mode == 3) {
+		// Additive (2) or Multiplicative (3) custom WiiMaterial blend mode
+		GX_SetColorUpdate(GX_TRUE);
+		GX_SetZCompLoc(GX_TRUE);
+		GX_SetAlphaCompare(GX_ALWAYS, 0, GX_AOP_AND, GX_ALWAYS, 0);
+		GX_SetZMode(z_test, GX_LEQUAL, GX_FALSE);
+		if (p_mat.blend_mode == 2) {
+			GX_SetBlendMode(GX_BM_BLEND, GX_BL_SRCALPHA, GX_BL_ONE, GX_LO_CLEAR);
+		} else {
+			GX_SetBlendMode(GX_BM_BLEND, GX_BL_DSTCLR, GX_BL_ZERO, GX_LO_CLEAR);
+		}
+		_submit_verts(p_vertices, p_mat);
+	} else if (p_mat.transparent || p_mat.blend_mode == 1) {
 		// depth pre-pass for opaque pixels in blended meshes (fixes double-sided glb sorting)
 		bool do_prepass = (p_mat.depth_draw_mode != 2) && (p_mat.depth_prepass || p_mat.depth_draw_mode == 1 || p_mat.albedo.a >= 0.95f);
 		if (do_prepass) {
@@ -1165,6 +1505,14 @@ void GXRendererWii::draw_mesh_3d(const Transform3D &p_model_transform, const Vec
 		GX_SetZMode(z_test, GX_LEQUAL, p_mat.depth_draw_mode == 2 ? GX_FALSE : GX_TRUE);
 		GX_SetBlendMode(GX_BM_NONE, GX_BL_ONE, GX_BL_ZERO, GX_LO_CLEAR);
 		_submit_verts(p_vertices, p_mat);
+	}
+
+	if (num_ind > 0 || num_texgens > 1) {
+		for (int s = 0; s < stages; s++) {
+			GX_SetTevDirect((u8)s);
+		}
+		GX_SetNumIndStages(0);
+		GX_SetNumTexGens(1);
 	}
 #endif
 }
