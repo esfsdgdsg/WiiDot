@@ -148,6 +148,7 @@ def configure(env: "SConsEnvironment"):
             "-meabi",
             "-mhard-float",
             "-Wl,--gc-sections",
+            "-Wl,--wrap=__libogc_panic",
             "-Wl,-Map=bin/godot_wii.map",
         ]
     )

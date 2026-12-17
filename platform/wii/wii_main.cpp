@@ -40,7 +40,109 @@
 #ifdef WII_ENABLED
 #include <fat.h>
 #include <gccore.h>
+#include <ogc/lwp_watchdog.h>
+#include <unistd.h>
 #include <wiiuse/wpad.h>
+
+extern "C" void __exception_setreload(int t);
+
+static void _xfb_fill_rect(u32 *p_xfb, int p_stride_u32, int p_x, int p_y, int p_w, int p_h, u32 p_ycbcr) {
+	int x0 = p_x & ~1;
+	int x1 = (p_x + p_w) & ~1;
+	for (int y = p_y; y < p_y + p_h; y++) {
+		if (y < 0 || y >= 480) continue;
+		u32 *row = p_xfb + y * p_stride_u32;
+		for (int x = x0; x < x1; x += 2) {
+			if (x >= 0 && x < 640) {
+				row[x >> 1] = p_ycbcr;
+			}
+		}
+	}
+}
+
+static void _xfb_draw_glyph(u32 *p_xfb, int p_stride_u32, int p_x, int p_y, char p_ch, int p_scale, u32 p_ycbcr) {
+	static const struct { char ch; u8 rows[7]; } k_font[] = {
+		{ 'A', { 0x0E, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11 } },
+		{ 'B', { 0x1E, 0x11, 0x11, 0x1E, 0x11, 0x11, 0x1E } },
+		{ 'C', { 0x0E, 0x11, 0x10, 0x10, 0x10, 0x11, 0x0E } },
+		{ 'D', { 0x1E, 0x11, 0x11, 0x11, 0x11, 0x11, 0x1E } },
+		{ 'E', { 0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x1F } },
+		{ 'F', { 0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x10 } },
+		{ 'G', { 0x0E, 0x11, 0x10, 0x17, 0x11, 0x11, 0x0F } },
+		{ 'H', { 0x11, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11 } },
+		{ 'I', { 0x0E, 0x04, 0x04, 0x04, 0x04, 0x04, 0x0E } },
+		{ 'L', { 0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x1F } },
+		{ 'M', { 0x11, 0x1B, 0x15, 0x15, 0x11, 0x11, 0x11 } },
+		{ 'N', { 0x11, 0x19, 0x15, 0x13, 0x11, 0x11, 0x11 } },
+		{ 'O', { 0x0E, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E } },
+		{ 'P', { 0x1E, 0x11, 0x11, 0x1E, 0x10, 0x10, 0x10 } },
+		{ 'R', { 0x1E, 0x11, 0x11, 0x1E, 0x14, 0x12, 0x11 } },
+		{ 'S', { 0x0F, 0x10, 0x10, 0x0E, 0x01, 0x01, 0x1E } },
+		{ 'T', { 0x1F, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04 } },
+		{ 'U', { 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E } },
+		{ 'W', { 0x11, 0x11, 0x11, 0x15, 0x15, 0x1B, 0x11 } },
+		{ '-', { 0x00, 0x00, 0x00, 0x1F, 0x00, 0x00, 0x00 } },
+		{ '.', { 0x00, 0x00, 0x00, 0x00, 0x00, 0x0C, 0x0C } },
+		{ '/', { 0x01, 0x02, 0x02, 0x04, 0x08, 0x08, 0x10 } },
+	};
+	const u8 *rows = nullptr;
+	for (unsigned i = 0; i < sizeof(k_font) / sizeof(k_font[0]); i++) {
+		if (k_font[i].ch == p_ch) {
+			rows = k_font[i].rows;
+			break;
+		}
+	}
+	if (!rows) return;
+	for (int r = 0; r < 7; r++) {
+		for (int c = 0; c < 5; c++) {
+			if (rows[r] & (1 << (4 - c))) {
+				_xfb_fill_rect(p_xfb, p_stride_u32, p_x + c * p_scale, p_y + r * p_scale, p_scale, p_scale, p_ycbcr);
+			}
+		}
+	}
+}
+
+static void _xfb_draw_text(u32 *p_xfb, int p_stride_u32, int p_x, int p_y, const char *p_str, int p_scale, u32 p_ycbcr) {
+	for (int i = 0; p_str[i]; i++) {
+		_xfb_draw_glyph(p_xfb, p_stride_u32, p_x + i * 6 * p_scale, p_y, p_str[i], p_scale, p_ycbcr);
+	}
+}
+
+extern "C" void __wrap___libogc_panic(u32 p_except, void *p_ctx) {
+	(void)p_ctx;
+	AUDIO_StopDMA();
+	GX_AbortFrame();
+	SYS_Report("[GODOT-WII] Calm error screen (code=%u). Returning to Homebrew Channel.\n", (unsigned)p_except);
+
+	void *fb = VIDEO_GetCurrentFramebuffer();
+	if ((uintptr_t)fb >= 0xC0000000u && (uintptr_t)fb < 0xC1800000u) {
+		u32 *xfb = (u32 *)fb;
+		// Calm slate-blue background & clean card (no malloc, no CON_Init)
+		_xfb_fill_rect(xfb, 320, 0, 0, 640, 480, 0x22802280);
+		_xfb_fill_rect(xfb, 320, 64, 130, 512, 220, 0x3694366E);
+		_xfb_fill_rect(xfb, 320, 64, 130, 512, 6, 0x90A09040);
+		_xfb_draw_text(xfb, 320, 100, 165, "WIIDOT - GAME STOPPED", 3, 0xEB80EB80);
+		_xfb_draw_text(xfb, 320, 100, 215, "AN ERROR OCCURRED.", 2, 0xD080D080);
+		_xfb_draw_text(xfb, 320, 100, 265, "PRESS A / HOME TO EXIT", 2, 0xEB80EB80);
+		_xfb_draw_text(xfb, 320, 100, 300, "TO HOMEBREW CHANNEL.", 2, 0xEB80EB80);
+		DCFlushRange(xfb, 640 * 480 * 2);
+		VIDEO_SetBlack(FALSE);
+		VIDEO_Flush();
+	}
+
+	u64 start = gettime();
+	while (ticks_to_millisecs(gettime() - start) < 5000) {
+		WPAD_ScanPads();
+		PAD_ScanPads();
+		u32 wb = WPAD_ButtonsDown(0);
+		u16 gb = PAD_ButtonsDown(0);
+		if ((wb & (WPAD_BUTTON_A | WPAD_BUTTON_HOME | WPAD_BUTTON_PLUS)) || (gb & (PAD_BUTTON_A | PAD_BUTTON_START)) || SYS_ResetButtonDown()) {
+			break;
+		}
+		VIDEO_WaitVSync();
+	}
+	exit(0);
+}
 #endif
 
 extern void wii_set_embedded_pck(const uint8_t *p_ptr, uint64_t p_len);
@@ -156,6 +258,7 @@ static void _show_no_pck_screen() {
 
 int main(int argc, char *argv[]) {
 #ifdef WII_ENABLED
+	__exception_setreload(5);
 	SYS_Report("[GODOT-WII] main() entered A1=%p..%p A2=%p..%p\n",
 			SYS_GetArena1Lo(), SYS_GetArena1Hi(), SYS_GetArena2Lo(), SYS_GetArena2Hi());
 #endif
