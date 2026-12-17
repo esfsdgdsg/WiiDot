@@ -1223,7 +1223,7 @@ static void _render_live_2d(Node *p_node, GXRendererWii &r_gx, bool p_ir_valid, 
 				r_gx.draw_rect_2d(rect, Color(0.20f, 0.24f, 0.30f, 0.9f) * mod);
 			}
 			if (hovered && p_a_just_pressed && !tbtn->is_disabled()) {
-				tbtn->emit_signal("pressed");
+				tbtn->call_deferred(SNAME("emit_signal"), SNAME("pressed"));
 			}
 		}
 	} else if (TextureProgressBar *tpb = Object::cast_to<TextureProgressBar>(p_node)) {
