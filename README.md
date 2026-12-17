@@ -1,4 +1,4 @@
-<div align="center">
+<img width="360" height="28" alt="gemini-svg" src="https://github.com/user-attachments/assets/bdddc7d9-52d6-43a5-a6b3-3f3b4e55a770" /><div align="center">
 
   <img width="80" height="80" alt="watermark-removed-743553680-609f321e-7c35-4519-b683-455cead0a708" src="https://github.com/user-attachments/assets/b7155957-a27e-453e-bb78-9498a73b1846" />
 
@@ -53,6 +53,17 @@ Download the latest **WiiDot Editor and Export Templates** `.zip` file from the 
 - **Early Alpha:** More complex Godot features including custom PC GLSL screen graphics, skeletal animation, and complex audio functionality along with intensive 3D content have yet to be fully tested and/or are unusable when running on Nintendo Wii devices.
 
 ---
+
+### Progress
+![Upl<svg width="360" height="28" viewBox="0 0 360 28" xmlns="http://www.w3.org/2000/svg">
+  <rect width="360" height="28" rx="14" fill="#1f2328" />
+  <rect x="3" y="3" width="230" height="22" rx="11" fill="#ffffff" />
+  <text x="180" y="18.5" font-family="-apple-system, BlinkMacSystemFont, &#39;Segoe UI&#39;, Helvetica, Arial, sans-serif" font-size="12" font-weight="700" fill="#1f2328" text-anchor="middle">65%</text>
+</svg>oading gemini-svg.svg…]()
+
+- **Limited / Missing:** Custom 3D shaders, real-time shadows, normal maps, and post-process bloom/LUTs.
+- **Implemented:** Most other core engine features are already in place.
+
 
 ## License
 
