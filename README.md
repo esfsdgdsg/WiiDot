@@ -59,6 +59,7 @@ Download the latest **WiiDot Editor and Export Templates** `.zip` file from the 
 
 - **Limited / Missing:** Custom 3D shaders, real-time shadows, normal maps, and post-process bloom/LUTs.
 - **Implemented:** Most other core engine features are already in place.
+- **Whats coming next?:** WiiU support by v0.5 if things go well.
 
 ## License
 
