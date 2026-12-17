@@ -274,7 +274,11 @@ _FORCE_INLINE_ TextServerFallback::FontTexturePosition TextServerFallback::find_
 		if (p_msdf) {
 			texsize = MIN(texsize, 2048);
 		} else {
+#ifdef WII_ENABLED
+			texsize = MIN(texsize, 256);
+#else
 			texsize = MIN(texsize, 1024);
+#endif
 		}
 		if (mw > texsize) { // Special case, adapt to it?
 			texsize = Math::next_power_of_2((uint32_t)mw);

@@ -2526,10 +2526,11 @@ void Image::initialize_data(int p_width, int p_height, bool p_use_mipmaps, Forma
 
 	int mm = 0;
 	int64_t size = _get_dst_image_size(p_width, p_height, p_format, mm, p_use_mipmaps ? -1 : 0);
-	data.resize(size);
+	ERR_FAIL_COND(data.resize(size) != OK);
 
 	{
 		uint8_t *w = data.ptrw();
+		ERR_FAIL_NULL(w);
 		memset(w, 0, size);
 	}
 
@@ -4211,10 +4212,11 @@ Ref<Image> Image::get_image_from_mipmap(int p_mipmap) const {
 	get_mipmap_offset_size_and_dimensions(p_mipmap, ofs, size, w, h);
 
 	Vector<uint8_t> new_data;
-	new_data.resize(size);
+	ERR_FAIL_COND_V(new_data.resize(size) != OK, Ref<Image>());
 
 	{
 		uint8_t *wr = new_data.ptrw();
+		ERR_FAIL_NULL_V(wr, Ref<Image>());
 		const uint8_t *rd = data.ptr();
 		memcpy(wr, rd + ofs, size);
 	}

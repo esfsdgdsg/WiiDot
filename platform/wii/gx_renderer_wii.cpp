@@ -237,7 +237,7 @@ bool GXRendererWii::upload_texture(uint64_t p_key, const Ref<Image> &p_image) {
 	}
 
 	// Cap texture cache to prevent unbounded MEM2 growth from dynamically generated textures.
-	if (texture_cache.size() >= 96) {
+	if (texture_cache.size() >= 48) {
 		for (auto it = texture_cache.begin(); it != texture_cache.end(); ) {
 			auto next = it;
 			++next;
