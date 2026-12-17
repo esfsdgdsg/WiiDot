@@ -34,6 +34,7 @@
 
 #include "display_server_wii.h"
 
+#include "core/config/project_settings.h"
 #include "core/input/input.h"
 #include "core/input/input_event.h"
 #include "core/os/os.h"
@@ -170,6 +171,21 @@ void WiiMote::poll() {
 		// Forward channel 0 IR pointer and A/B buttons to Godot mouse Input events.
 		if (ch == 0 && Input::get_singleton()) {
 			Vector2 mpos = g_channels[0].smoothed_ir;
+			if (ProjectSettings::get_singleton()) {
+				int pw = (int)ProjectSettings::get_singleton()->get_setting("display/window/size/viewport_width", 0);
+				int ph = (int)ProjectSettings::get_singleton()->get_setting("display/window/size/viewport_height", 0);
+				if (pw > 0 && ph > pw) {
+					float disp_w = is_widescreen() ? 854.0f : 640.0f;
+					float disp_h = 480.0f;
+					float disp_aspect = disp_w / disp_h;
+					float port_aspect = (float)pw / (float)ph;
+					float frac = CLAMP(port_aspect / disp_aspect, 0.1f, 1.0f);
+					float vp_w = disp_w * frac;
+					float vp_x = (disp_w - vp_w) * 0.5f;
+					mpos.x = ((mpos.x - vp_x) / vp_w) * (float)pw;
+					mpos.y = (mpos.y / disp_h) * (float)ph;
+				}
+			}
 			if (ir.valid) {
 				Ref<InputEventMouseMotion> mm;
 				mm.instantiate();
