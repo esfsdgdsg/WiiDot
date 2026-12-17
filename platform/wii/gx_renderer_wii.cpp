@@ -322,6 +322,9 @@ bool GXRendererWii::upload_texture(uint64_t p_key, const Ref<Image> &p_image) {
 	}
 
 	const uint8_t *src = img->get_data().ptr();
+	if (!src || img->get_data().size() < w * h * 4) {
+		return false;
+	}
 	bool is_opaque = !is_font_atlas;
 	if (is_opaque) {
 		size_t npix = (size_t)w * (size_t)h;
