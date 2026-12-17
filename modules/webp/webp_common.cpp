@@ -133,9 +133,10 @@ Ref<Image> _webp_unpack(const Vector<uint8_t> &p_buffer) {
 
 	Vector<uint8_t> dst_image;
 	int datasize = features.width * features.height * (features.has_alpha ? 4 : 3);
-	dst_image.resize(datasize);
+	ERR_FAIL_COND_V(dst_image.resize(datasize) != OK, Ref<Image>());
 
 	uint8_t *dst_w = dst_image.ptrw();
+	ERR_FAIL_NULL_V(dst_w, Ref<Image>());
 
 	bool errdec = false;
 	if (features.has_alpha) {
@@ -160,8 +161,9 @@ Error webp_load_image_from_buffer(Image *p_image, const uint8_t *p_buffer, int p
 
 	Vector<uint8_t> dst_image;
 	int datasize = features.width * features.height * (features.has_alpha ? 4 : 3);
-	dst_image.resize(datasize);
+	ERR_FAIL_COND_V(dst_image.resize(datasize) != OK, ERR_OUT_OF_MEMORY);
 	uint8_t *dst_w = dst_image.ptrw();
+	ERR_FAIL_NULL_V(dst_w, ERR_OUT_OF_MEMORY);
 
 	bool errdec = false;
 	if (features.has_alpha) {
