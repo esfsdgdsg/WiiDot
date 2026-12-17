@@ -60,7 +60,6 @@ Download the latest **WiiDot Editor and Export Templates** `.zip` file from the 
 - **Limited / Missing:** Custom 3D shaders, real-time shadows, normal maps, and post-process bloom/LUTs.
 - **Implemented:** Most other core engine features are already in place.
 
-
 ## License
 
 WiiDot is built on [Godot Engine](https://github.com/godotengine/godot) 4.9-dev,
@@ -69,7 +68,7 @@ contributors; Copyright © 2007–2014 Juan Linietsky, Ariel Manzur). Godot's
 original copyright notice is preserved in `COPYRIGHT.txt` and its license text
 in `LICENSE.txt`.
 
-WiiDot's own additions — the `platform/wii` backend, the Wii export pipeline,
+WiiDot's own additions  the `platform/wii` backend, the Wii export pipeline,
 and the WiiMote singleton — are released under the same MIT License
 (Copyright © 2026 WiiDev87).
 
