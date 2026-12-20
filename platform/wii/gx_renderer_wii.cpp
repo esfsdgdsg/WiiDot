@@ -811,29 +811,18 @@ g_trash_flip ^= 1;
 
 void GXRendererWii::end_frame() {
 #ifdef WII_ENABLED
-static u64 last_frame_ticks = 0;
-active_fb ^= 1;
-GX_SetColorUpdate(GX_TRUE);
-GX_SetZCompLoc(GX_TRUE);
-GX_SetAlphaCompare(GX_ALWAYS, 0, GX_AOP_AND, GX_ALWAYS, 0);
-GX_SetZMode(GX_TRUE, GX_LEQUAL, GX_TRUE);
-GX_CopyDisp(xfb[active_fb], GX_TRUE);
-GX_SetDrawDone();
-g_gpu_frame_pending = true;
-VIDEO_SetNextFramebuffer(xfb[active_fb]);
-VIDEO_Flush();
-if (last_frame_ticks != 0) {
-u64 el = ticks_to_microsecs(gettime() - last_frame_ticks);
-if (el < 16666) {
-u64 rem = 16666 - el;
-if (rem > 1500) {
-usleep((unsigned int)(rem - 1000));
-}
-while (ticks_to_microsecs(gettime() - last_frame_ticks) < 16666) {
-}
-}
-}
-last_frame_ticks = gettime();
+	active_fb ^= 1;
+	GX_SetColorUpdate(GX_TRUE);
+	GX_SetZCompLoc(GX_TRUE);
+	GX_SetAlphaCompare(GX_ALWAYS, 0, GX_AOP_AND, GX_ALWAYS, 0);
+	GX_SetZMode(GX_TRUE, GX_LEQUAL, GX_TRUE);
+	GX_CopyDisp(xfb[active_fb], GX_TRUE);
+	// wait for copy before flipping xfb so old frames never flash
+	GX_DrawDone();
+	g_gpu_frame_pending = false;
+	VIDEO_SetNextFramebuffer(xfb[active_fb]);
+	VIDEO_Flush();
+	VIDEO_WaitVSync();
 #endif
 }
 
