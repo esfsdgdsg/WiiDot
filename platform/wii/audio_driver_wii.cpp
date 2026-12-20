@@ -38,6 +38,7 @@
 #ifdef WII_ENABLED
 #include <asndlib.h>
 #include <gccore.h>
+static void _wii_asnd_cb(s32) {}
 #endif
 
 AudioDriverWii::~AudioDriverWii() {
@@ -48,15 +49,15 @@ Error AudioDriverWii::init() {
 #ifdef WII_ENABLED
 	SYS_Report("[GODOT-WII] AudioDriverWii::init() start\n");
 #endif
-	mix_rate = 32000;
+	mix_rate = 48000;
 	speaker_mode = SPEAKER_MODE_STEREO;
-	buffer_frames = 640;
+	buffer_frames = 1024;
 
 	mix_buffer = memnew_arr(int32_t, buffer_frames * 2);
-	pcm_buffers[0] = (int16_t *)memalign(WII_DMA_ALIGN, buffer_frames * 2 * sizeof(int16_t));
-	pcm_buffers[1] = (int16_t *)memalign(WII_DMA_ALIGN, buffer_frames * 2 * sizeof(int16_t));
-	memset(pcm_buffers[0], 0, buffer_frames * 2 * sizeof(int16_t));
-	memset(pcm_buffers[1], 0, buffer_frames * 2 * sizeof(int16_t));
+	for (int i = 0; i < 3; i++) {
+		pcm_buffers[i] = (int16_t *)memalign(WII_DMA_ALIGN, buffer_frames * 2 * sizeof(int16_t));
+		memset(pcm_buffers[i], 0, buffer_frames * 2 * sizeof(int16_t));
+	}
 
 #ifdef WII_ENABLED
 	ASND_Init();
@@ -108,13 +109,14 @@ void AudioDriverWii::poll_audio() {
 	}
 	DCFlushRange(dst, buffer_frames * 2 * sizeof(int16_t));
 	if (st == SND_UNUSED) {
-		ASND_SetVoice(0, VOICE_STEREO_16BIT, mix_rate, 0, dst, buffer_frames * 2 * sizeof(int16_t), 255, 255, nullptr);
+		// non-null callback keeps voice in SND_WAITING for gapless streaming
+		ASND_SetVoice(0, VOICE_STEREO_16BIT, mix_rate, 0, dst, buffer_frames * 2 * sizeof(int16_t), 255, 255, _wii_asnd_cb);
 	} else {
 		ASND_AddVoice(0, dst, buffer_frames * 2 * sizeof(int16_t));
 	}
 #endif
 
-	active_pcm ^= 1;
+	active_pcm = (active_pcm + 1) % 3;
 }
 
 void AudioDriverWii::finish() {
@@ -129,7 +131,7 @@ void AudioDriverWii::finish() {
 		memdelete_arr(mix_buffer);
 		mix_buffer = nullptr;
 	}
-	for (int i = 0; i < 2; i++) {
+	for (int i = 0; i < 3; i++) {
 		if (pcm_buffers[i]) {
 			free(pcm_buffers[i]);
 			pcm_buffers[i] = nullptr;

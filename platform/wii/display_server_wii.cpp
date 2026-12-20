@@ -1378,9 +1378,14 @@ static void _render_label3d_items(Camera3D *p_cam, GXRendererWii &p_gx) {
 		if (p_cam->is_position_behind(l.pos)) {
 			continue;
 		}
+		float dist = MAX(1.0f, p_cam->get_global_transform().origin.distance_to(l.pos));
+		if (dist > 45.0f) {
+			continue;
+		}
 		Vector2 sp = p_cam->unproject_position(l.pos);
-		float tw = _measure_real_font_width(l.font, l.font_size, l.text);
-		_draw_real_font_text(p_gx, l.font, l.font_size, Vector2(sp.x - tw * 0.5f, sp.y - (float)l.font_size * 0.5f), l.text, l.color);
+		int px_size = CLAMP((int)((float)l.font_size * 5.0f / dist), 10, 26);
+		float tw = _measure_real_font_width(l.font, px_size, l.text);
+		_draw_real_font_text(p_gx, l.font, px_size, Vector2(sp.x - tw * 0.5f, sp.y - (float)px_size * 0.5f), l.text, l.color);
 	}
 	g_label3d_items.clear();
 }
