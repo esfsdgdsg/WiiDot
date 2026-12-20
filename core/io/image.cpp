@@ -612,6 +612,7 @@ void Image::convert(Format p_new_format) {
 	if (!_are_formats_compatible(format, p_new_format)) {
 		// Use put/set pixel which is slower but works with non-byte formats.
 		Image new_img(width, height, mipmaps, p_new_format);
+		ERR_FAIL_COND(new_img.is_empty());
 
 		for (int mip = 0; mip < mipmap_count; mip++) {
 			int64_t src_mip_ofs, dst_mip_ofs;
@@ -636,6 +637,7 @@ void Image::convert(Format p_new_format) {
 
 	// Convert the formats in an optimized way by removing/adding color channels if necessary.
 	Image new_img(width, height, mipmaps, p_new_format);
+	ERR_FAIL_COND(new_img.is_empty());
 
 	const int conversion_type = format | p_new_format << 8;
 
@@ -4244,6 +4246,7 @@ void Image::bump_map_to_normal_map(float p_bump_scale) {
 	{
 		const uint8_t *rp = data.ptr();
 		uint8_t *wp = result_image.ptrw();
+		if (!rp || !wp) { return; } // WII-NULL-GUARD
 
 		ERR_FAIL_NULL(rp);
 
@@ -4503,6 +4506,7 @@ void Image::fix_alpha_edges() {
 	const uint8_t *srcptr = dcopy.ptr();
 
 	uint8_t *data_ptr = data.ptrw();
+	if (!srcptr || !data_ptr) { return; } // WII-NULL-GUARD
 
 	const int max_radius = 4;
 	const int alpha_threshold = 20;

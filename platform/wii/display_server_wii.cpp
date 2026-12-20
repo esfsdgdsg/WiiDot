@@ -42,10 +42,20 @@
 #include "scene/2d/animated_sprite_2d.h"
 #include "scene/2d/cpu_particles_2d.h"
 #include "scene/2d/line_2d.h"
+#include "core/templates/local_vector.h"
 #include "scene/2d/polygon_2d.h"
 #include "scene/2d/sprite_2d.h"
 #include "scene/3d/camera_3d.h"
 #include "scene/3d/cpu_particles_3d.h"
+#include "scene/3d/label_3d.h"
+
+struct Label3DItem {
+	Vector3 pos;
+	String text;
+	Color color;
+	float scale;
+};
+static Vector<Label3DItem> g_label3d_items;
 #include "scene/3d/light_3d.h"
 #include "scene/3d/mesh_instance_3d.h"
 #include "scene/3d/multimesh_instance_3d.h"
@@ -96,6 +106,136 @@ namespace {
 
 static HashMap<uint64_t, Vector<GXRendererWii::Vertex3D>> g_mesh_cache;
 
+struct CachedIndexedMesh {
+GXRendererWii::GpuMesh gpu;
+bool has_gpu = false;
+Vector<Vector3> pos;
+Vector<int8_t> norm_s8;
+PackedVector2Array uvs;
+Vector<uint16_t> idx16;
+PackedInt32Array indices;
+uint32_t last_used = 0;
+bool valid = false;
+};
+static HashMap<uint64_t, CachedIndexedMesh> g_indexed_mesh_cache;
+struct CachedMM {
+int instance_count = -1;
+uint64_t mesh_id = 0;
+bool use_colors = false;
+uint32_t last_refresh = 0;
+uint32_t last_used = 0;
+AABB bounds;
+float diag = 1.0f;
+float max_dist_sq = 2500.0f;
+Vector<Transform3D> xforms;
+Vector<Color> colors;
+};
+static HashMap<uint64_t, CachedMM> g_mm_cache;
+static uint32_t g_render_frame = 0;
+static bool g_low_mem2 = false;
+static size_t g_idx_gpu_bytes = 0;
+static int64_t g_free2_bytes = 16 * 1024 * 1024;
+static int g_bakes_this_frame = 0;
+static int g_tex_uploads_this_frame = 0;
+static uint64_t g_stream_usec_this_frame = 0;
+
+static void _evict_idx_budget(size_t p_budget, uint32_t p_stale_age, uint32_t p_hard_min_age) {
+int evicted = 0;
+while (evicted < 8) {
+uint32_t req_age = (g_idx_gpu_bytes > p_budget) ? p_hard_min_age : p_stale_age;
+uint64_t best_key = 0;
+uint32_t best_frame = 0xFFFFFFFFu;
+bool found = false;
+for (auto it = g_indexed_mesh_cache.begin(); it != g_indexed_mesh_cache.end(); ++it) {
+if (it->value.last_used >= g_render_frame) continue;
+if ((g_render_frame - it->value.last_used) < req_age) continue;
+if (it->value.last_used < best_frame) { best_frame = it->value.last_used; best_key = it->key; found = true; }
+}
+if (!found) break;
+if (CachedIndexedMesh *m = g_indexed_mesh_cache.getptr(best_key)) {
+if (m->has_gpu) {
+uint32_t fb = m->gpu.gpu_bytes;
+GXRendererWii::defer_free_gpu_mesh(m->gpu);
+m->has_gpu = false;
+g_idx_gpu_bytes = (g_idx_gpu_bytes > fb) ? (g_idx_gpu_bytes - fb) : 0;
+}
+}
+g_indexed_mesh_cache.erase(best_key);
+evicted++;
+}
+}
+
+static const CachedIndexedMesh *_get_indexed_surface(const Ref<Mesh> &p_mesh, int p_surface) {
+uint64_t cache_key = ((uint64_t)p_mesh->get_instance_id() << 8) | (uint64_t)(p_surface & 0xFF);
+if (CachedIndexedMesh *ex = g_indexed_mesh_cache.getptr(cache_key)) {
+ex->last_used = g_render_frame;
+return ex->valid ? ex : nullptr;
+}
+// cap bakes per frame
+if (g_render_frame > 30u && g_bakes_this_frame >= 2 && g_stream_usec_this_frame >= 2200u) {
+return nullptr;
+}
+if (g_idx_gpu_bytes >= 7168u * 1024u) {
+_evict_idx_budget(6656u * 1024u, 300u, 30u);
+}
+// Re-check live free RAM only when estimate is low so deferred frees never falsely hide geometry.
+if (g_free2_bytes < 2304 * 1024) {
+#ifdef WII_ENABLED
+if (WiiMote *wm_m = WiiMote::get_singleton()) {
+g_free2_bytes = wm_m->get_free_mem2_bytes();
+g_low_mem2 = (g_free2_bytes < 8 * 1024 * 1024);
+}
+#endif
+if (g_free2_bytes < 2048 * 1024) {
+return nullptr;
+}
+}
+uint64_t t0 = OS::get_singleton() ? OS::get_singleton()->get_ticks_usec() : 0;
+Array arrays = p_mesh->surface_get_arrays(p_surface);
+if (arrays.size() <= Mesh::ARRAY_VERTEX) return nullptr;
+PackedVector3Array verts = arrays[Mesh::ARRAY_VERTEX];
+int vc = verts.size();
+if (vc <= 0) return nullptr;
+
+PackedVector3Array nrms; const PackedVector3Array *nrm_p = nullptr;
+if (arrays.size() > Mesh::ARRAY_NORMAL) { nrms = arrays[Mesh::ARRAY_NORMAL]; if (nrms.size() == vc) nrm_p = &nrms; }
+PackedVector2Array uvs; const PackedVector2Array *uv_p = nullptr;
+if (arrays.size() > Mesh::ARRAY_TEX_UV) { uvs = arrays[Mesh::ARRAY_TEX_UV]; if (uvs.size() >= vc) uv_p = &uvs; }
+PackedInt32Array ia; const PackedInt32Array *ia_p = nullptr;
+if (arrays.size() > Mesh::ARRAY_INDEX) { ia = arrays[Mesh::ARRAY_INDEX]; if (!ia.is_empty()) ia_p = &ia; }
+
+GXRendererWii::GpuMesh tmp_gpu;
+bool built = GXRendererWii::build_gpu_mesh(tmp_gpu, verts, nrm_p, uv_p, ia_p);
+if (OS::get_singleton()) g_stream_usec_this_frame += (OS::get_singleton()->get_ticks_usec() - t0);
+if (!built && g_free2_bytes < 2048 * 1024) {
+return nullptr;
+}
+
+CachedIndexedMesh &entry = g_indexed_mesh_cache[cache_key];
+entry.last_used = g_render_frame;
+g_bakes_this_frame++;
+if (built) {
+entry.gpu = tmp_gpu;
+entry.has_gpu = true;
+entry.valid = true;
+g_idx_gpu_bytes += (size_t)tmp_gpu.gpu_bytes;
+} else {
+entry.pos = verts;
+if (nrm_p) {
+entry.norm_s8.resize(vc * 3); int8_t *nd = entry.norm_s8.ptrw(); const Vector3 *ns = nrms.ptr();
+for (int vi = 0; vi < vc; vi++) { nd[vi*3]=(int8_t)CLAMP((int)(ns[vi].x*64.f),-127,127); nd[vi*3+1]=(int8_t)CLAMP((int)(ns[vi].y*64.f),-127,127); nd[vi*3+2]=(int8_t)CLAMP((int)(ns[vi].z*64.f),-127,127); }
+}
+if (uv_p) entry.uvs = uvs;
+if (ia_p) {
+if (vc <= 65535) {
+int ic = ia.size(); entry.idx16.resize(ic); uint16_t *id = entry.idx16.ptrw(); const int32_t *is = ia.ptr();
+for (int ii = 0; ii < ic; ii++) id[ii] = ((unsigned)is[ii] < (unsigned)vc) ? (uint16_t)is[ii] : 0;
+} else entry.indices = ia;
+}
+entry.valid = true;
+}
+return &entry;
+}
 struct CachedSkinSurface {
 	PackedVector3Array verts;
 	PackedVector3Array norms;
@@ -177,6 +317,80 @@ static HashSet<uint64_t> g_failed_textures;
 static HashMap<uint64_t, float> g_roughness_cache;
 static HashMap<uint64_t, float> g_particle_start_time;
 
+#ifdef WII_ENABLED
+extern "C" {
+typedef bool (*WiiOomPurgeFn)(size_t p_needed_bytes);
+void godot_wii_set_oom_purge_callback(WiiOomPurgeFn p_fn);
+}
+static GXRendererWii *g_oom_gx_renderer = nullptr;
+
+static bool _wii_emergency_oom_purge(size_t p_needed_bytes) {
+	static bool s_in_purge = false;
+	if (s_in_purge) {
+		return false;
+	}
+	s_in_purge = true;
+
+	bool flush_all = (p_needed_bytes == (size_t)-1);
+	size_t target = flush_all ? (size_t)-1 : MAX(p_needed_bytes * 2u, (size_t)(1536u * 1024u));
+	size_t freed = 0;
+
+	if (!g_mesh_cache.is_empty()) { g_mesh_cache.clear(); freed += 64u * 1024u; }
+	if (!g_skin_cache.is_empty()) { g_skin_cache.clear(); g_skin_bone_map.clear(); freed += 64u * 1024u; }
+	if (!g_csg_cache.is_empty()) { g_csg_cache.clear(); freed += 64u * 1024u; }
+	if (!g_mm_cache.is_empty()) { g_mm_cache.clear(); freed += 32u * 1024u; }
+	if (!g_roughness_cache.is_empty()) { g_roughness_cache.clear(); }
+	if (!g_failed_textures.is_empty()) { g_failed_textures.clear(); }
+
+	// Sync GPU and immediately drain deferred-free trash buffers.
+	GXRendererWii::sync_gpu();
+
+	// Only evict GPU meshes/textures on pass 2 (flush_all), since they live in dedicated GPU pools.
+	if (flush_all) {
+		while (!g_indexed_mesh_cache.is_empty()) {
+			uint64_t best_key = 0;
+			uint32_t best_frame = 0xFFFFFFFFu;
+			bool found = false;
+			for (auto it = g_indexed_mesh_cache.begin(); it != g_indexed_mesh_cache.end(); ++it) {
+				if (!found || it->value.last_used < best_frame) {
+					best_frame = it->value.last_used;
+					best_key = it->key;
+					found = true;
+				}
+			}
+			if (!found) {
+				break;
+			}
+			if (CachedIndexedMesh *m = g_indexed_mesh_cache.getptr(best_key)) {
+				if (m->has_gpu) {
+					uint32_t fb = m->gpu.gpu_bytes;
+					GXRendererWii::free_gpu_mesh(m->gpu);
+					m->has_gpu = false;
+					g_idx_gpu_bytes = (g_idx_gpu_bytes > fb) ? (g_idx_gpu_bytes - fb) : 0;
+					freed += fb;
+				}
+			}
+			g_indexed_mesh_cache.erase(best_key);
+		}
+		if (g_oom_gx_renderer) {
+			freed += g_oom_gx_renderer->purge_textures_for_oom(0);
+		}
+	}
+
+	if (WiiMote *wm_m = WiiMote::get_singleton()) {
+		g_free2_bytes = wm_m->get_free_mem2_bytes();
+		g_low_mem2 = (g_free2_bytes < 8 * 1024 * 1024);
+	}
+	SYS_Report("[WII-OOM-PURGE] all=%d need=%u freed=%.2fMB free2=%.2fMB idx=%u\n",
+			flush_all ? 1 : 0, flush_all ? 0u : (unsigned)p_needed_bytes,
+			(double)freed / 1048576.0, (double)g_free2_bytes / 1048576.0,
+			(unsigned)g_indexed_mesh_cache.size());
+
+	s_in_purge = false;
+	return freed > 0;
+}
+#endif
+
 // Wii On-Screen Keyboard state for interactive LineEdit / TextEdit
 static ObjectID g_osk_target_id;
 static bool g_osk_is_multiline = false;
@@ -191,6 +405,10 @@ static uint64_t _ensure_gx_texture(const Ref<Texture2D> &p_tex, GXRendererWii &r
 		return 0;
 	}
 	if (!r_gx.has_texture(key)) {
+		if (g_render_frame > 30u && g_tex_uploads_this_frame >= 2 && g_stream_usec_this_frame >= 3500u) {
+			return 0;
+		}
+		uint64_t t0 = OS::get_singleton() ? OS::get_singleton()->get_ticks_usec() : 0;
 		Ref<Image> img = p_tex->get_image();
 		if (img.is_valid() && !img->is_empty()) {
 			if (!r_gx.upload_texture(key, img)) {
@@ -199,6 +417,10 @@ static uint64_t _ensure_gx_texture(const Ref<Texture2D> &p_tex, GXRendererWii &r
 		} else {
 			g_failed_textures.insert(key);
 		}
+		g_tex_uploads_this_frame++;
+		if (OS::get_singleton()) {
+			g_stream_usec_this_frame += (OS::get_singleton()->get_ticks_usec() - t0);
+		}
 	}
 	return r_gx.has_texture(key) ? key : 0;
 }
@@ -206,15 +428,17 @@ static uint64_t _ensure_gx_texture(const Ref<Texture2D> &p_tex, GXRendererWii &r
 static const Vector<GXRendererWii::Vertex3D> *_get_surface_tris(const Ref<Mesh> &p_mesh, int p_surface) {
 	uint64_t cache_key = ((uint64_t)p_mesh->get_instance_id() << 8) | (uint64_t)(p_surface & 0xFF);
 	if (g_mesh_cache.has(cache_key)) {
-		return &g_mesh_cache[cache_key];
+		return g_mesh_cache[cache_key].is_empty() ? nullptr : &g_mesh_cache[cache_key];
 	}
 
 	Array arrays = p_mesh->surface_get_arrays(p_surface);
 	if (arrays.size() <= Mesh::ARRAY_VERTEX) {
+		g_mesh_cache[cache_key] = Vector<GXRendererWii::Vertex3D>();
 		return nullptr;
 	}
 	PackedVector3Array verts = arrays[Mesh::ARRAY_VERTEX];
 	if (verts.is_empty()) {
+		g_mesh_cache[cache_key] = Vector<GXRendererWii::Vertex3D>();
 		return nullptr;
 	}
 
@@ -229,7 +453,11 @@ static const Vector<GXRendererWii::Vertex3D> *_get_surface_tris(const Ref<Mesh> 
 		v.position = verts[idx];
 		v.normal = idx < norms.size() ? norms[idx] : Vector3(0, 1, 0);
 		v.uv = idx < uvs.size() ? uvs[idx] : Vector2(0, 0);
-		v.color = idx < cols.size() ? cols[idx] : Color(1, 1, 1, 1);
+		Color vc = idx < cols.size() ? cols[idx] : Color(1, 1, 1, 1);
+		v.r = (uint8_t)(CLAMP(vc.r, 0.0f, 1.0f) * 255.0f);
+		v.g = (uint8_t)(CLAMP(vc.g, 0.0f, 1.0f) * 255.0f);
+		v.b = (uint8_t)(CLAMP(vc.b, 0.0f, 1.0f) * 255.0f);
+		v.a = (uint8_t)(CLAMP(vc.a, 0.0f, 1.0f) * 255.0f);
 		out.push_back(v);
 	};
 
@@ -266,6 +494,10 @@ struct DrawItem3D {
 	Vector<Vector3> skinned_norm;
 	const PackedVector2Array *skinned_uvs = nullptr;
 	const PackedInt32Array *skinned_indices = nullptr;
+	const Vector<int8_t> *compact_norm = nullptr;
+	const Vector<uint16_t> *compact_idx16 = nullptr;
+	const GXRendererWii::GpuMesh *gpu_mesh = nullptr;
+	bool is_compact = false;
 	GXRendererWii::MaterialState mat;
 	float cam_dist_sq = 0.0f;
 	bool cast_shadow = true;
@@ -453,20 +685,28 @@ static void _extract_material(const Ref<Material> &p_mat, GXRendererWii::Materia
 		r_ms.roughness = bm->get_roughness();
 		// Sample average roughness from roughness_texture (glTF sets scalar roughness=1.0 when a map is bound)
 		Ref<Texture2D> rtex = bm->get_texture(BaseMaterial3D::TEXTURE_ROUGHNESS);
-		if (rtex.is_valid()) {
+		if (!r_gx.is_performance_preset() && rtex.is_valid()) {
 			uint64_t rkey = (uint64_t)rtex->get_instance_id();
 			if (!g_roughness_cache.has(rkey)) {
 				float avg_r = 0.25f;
 				Ref<Image> rimg = rtex->get_image();
 				if (rimg.is_valid() && !rimg->is_empty()) {
 					if (rimg->is_compressed()) {
-						// Use smallest mip or default glossy value if too large
-						if (rimg->get_width() <= 256 && rimg->get_height() <= 256) {
+						// Use smallest mip or default glossy value if too large or MEM2 is tight
+						bool mem_ok = true;
+#ifdef WII_ENABLED
+						if (g_low_mem2) {
+							mem_ok = false;
+						}
+#endif
+						if (mem_ok && rimg->get_width() <= 256 && rimg->get_height() <= 256) {
 							rimg = rimg->duplicate();
-							rimg->decompress();
+							if (rimg.is_valid()) {
+								rimg->decompress();
+							}
 						}
 					}
-					if (!rimg->is_compressed()) {
+					if (rimg.is_valid() && !rimg->is_compressed()) {
 						int rw = rimg->get_width(), rh = rimg->get_height();
 						int step_x = MAX(1, rw / 8), step_y = MAX(1, rh / 8);
 						float sum = 0.0f;
@@ -514,7 +754,7 @@ static void _extract_material(const Ref<Material> &p_mat, GXRendererWii::Materia
 		BaseMaterial3D::TextureFilter tf = bm->get_texture_filter();
 		r_ms.nearest_filter = (tf == BaseMaterial3D::TEXTURE_FILTER_NEAREST || tf == BaseMaterial3D::TEXTURE_FILTER_NEAREST_WITH_MIPMAPS || tf == BaseMaterial3D::TEXTURE_FILTER_NEAREST_WITH_MIPMAPS_ANISOTROPIC);
 		r_ms.texture_key = _ensure_gx_texture(bm->get_texture(BaseMaterial3D::TEXTURE_ALBEDO), r_gx);
-		if (bm->get_feature(BaseMaterial3D::FEATURE_NORMAL_MAPPING)) {
+		if (!r_gx.is_performance_preset() && bm->get_feature(BaseMaterial3D::FEATURE_NORMAL_MAPPING)) {
 			r_ms.normal_texture_key = _ensure_gx_texture(bm->get_texture(BaseMaterial3D::TEXTURE_NORMAL), r_gx);
 			r_ms.normal_scale = bm->get_normal_scale();
 		}
@@ -559,9 +799,9 @@ static void _extract_material(const Ref<Material> &p_mat, GXRendererWii::Materia
 		double t_sec = OS::get_singleton() ? ((double)OS::get_singleton()->get_ticks_usec() / 1000000.0) : 0.0;
 		r_ms.albedo = wm->get_albedo_color();
 		r_ms.texture_key = _ensure_gx_texture(wm->get_albedo_texture(), r_gx);
-		r_ms.normal_texture_key = _ensure_gx_texture(wm->get_normal_texture(), r_gx);
+		r_ms.normal_texture_key = r_gx.is_performance_preset() ? 0 : _ensure_gx_texture(wm->get_normal_texture(), r_gx);
 		r_ms.normal_scale = wm->get_normal_scale();
-		r_ms.detail_texture_key = _ensure_gx_texture(wm->get_detail_texture(), r_gx);
+		r_ms.detail_texture_key = r_gx.is_performance_preset() ? 0 : _ensure_gx_texture(wm->get_detail_texture(), r_gx);
 		r_ms.tev_combine_mode = (int)wm->get_tev_combine_mode();
 		r_ms.blend_mode = (int)wm->get_blend_mode();
 		r_ms.alpha_scissor_threshold = wm->get_alpha_scissor_threshold();
@@ -583,7 +823,44 @@ static void _extract_material(const Ref<Material> &p_mat, GXRendererWii::Materia
 	}
 }
 
-static void _collect_3d_items(Node *p_node, GXRendererWii &r_gx, const Transform3D &p_cam_xform, Vector<DrawItem3D> &r_opaque, Vector<DrawItem3D> &r_transp) {
+// Frustum planes point outward. Test the nearest AABB corner against each plane.
+static bool _outside_camera_frustum(const AABB &p_local, const Transform3D &p_xform, const Vector<Plane> &p_planes) {
+	if (p_planes.size() != 6 || !p_local.has_volume()) {
+		return false;
+	}
+	const AABB world = p_xform.xform(p_local);
+	const Vector3 end = world.position + world.size;
+	for (int i = 0; i < p_planes.size(); i++) {
+		const Plane &plane = p_planes[i];
+		const Vector3 nearest(plane.normal.x >= 0 ? world.position.x : end.x,
+				plane.normal.y >= 0 ? world.position.y : end.y,
+				plane.normal.z >= 0 ? world.position.z : end.z);
+		if (plane.distance_to(nearest) > 0.01f) {
+			return true;
+		}
+	}
+	return false;
+}
+
+struct OpaqueStateSort {
+	bool operator()(const DrawItem3D &p_a, const DrawItem3D &p_b) const {
+		if (p_a.mat.texture_key != p_b.mat.texture_key) {
+			return p_a.mat.texture_key < p_b.mat.texture_key;
+		}
+		if (p_a.gpu_mesh != p_b.gpu_mesh) {
+			return p_a.gpu_mesh < p_b.gpu_mesh;
+		}
+		return p_a.cam_dist_sq < p_b.cam_dist_sq;
+	}
+};
+
+struct TransparentDistanceSort {
+	bool operator()(const DrawItem3D &p_a, const DrawItem3D &p_b) const {
+		return p_a.cam_dist_sq > p_b.cam_dist_sq;
+	}
+};
+
+static void _collect_3d_items(Node *p_node, GXRendererWii &r_gx, const Transform3D &p_cam_xform, const Vector<Plane> &p_frustum, bool p_shadow_pass, LocalVector<DrawItem3D> &r_opaque, LocalVector<DrawItem3D> &r_transp) {
 	if (!p_node) return;
 	auto push_item = [&](const DrawItem3D &item) {
 		if (item.mat.transparent) {
@@ -597,12 +874,15 @@ static void _collect_3d_items(Node *p_node, GXRendererWii &r_gx, const Transform
 		if (mi->is_visible_in_tree()) {
 			Ref<Mesh> mesh = mi->get_mesh();
 			if (mesh.is_valid()) {
-				Transform3D base_xform = mi->get_global_transform();
-				float dist_sq = base_xform.origin.distance_squared_to(p_cam_xform.origin);
-				bool cast_sh = (mi->get_cast_shadows_setting() != GeometryInstance3D::SHADOW_CASTING_SETTING_OFF);
-				Skeleton3D *skel = Object::cast_to<Skeleton3D>(mi->get_node_or_null(mi->get_skeleton_path()));
 				Ref<Skin> skin = mi->get_skin();
-				bool has_skin = (skel && skel->get_bone_count() > 0 && skin.is_valid());
+				Transform3D base_xform = mi->get_global_transform();
+				if (skin.is_valid() ||
+						(p_shadow_pass && mi->get_cast_shadows_setting() != GeometryInstance3D::SHADOW_CASTING_SETTING_OFF) ||
+						!_outside_camera_frustum(mi->get_aabb(), base_xform, p_frustum)) {
+					float dist_sq = base_xform.origin.distance_squared_to(p_cam_xform.origin);
+					bool cast_sh = (mi->get_cast_shadows_setting() != GeometryInstance3D::SHADOW_CASTING_SETTING_OFF);
+					Skeleton3D *skel = skin.is_valid() ? Object::cast_to<Skeleton3D>(mi->get_node_or_null(mi->get_skeleton_path())) : nullptr;
+					bool has_skin = (skel && skel->get_bone_count() > 0 && skin.is_valid());
 				Vector<Transform3D> bone_xforms;
 				int bcount = 0;
 				if (has_skin) {
@@ -697,8 +977,14 @@ static void _collect_3d_items(Node *p_node, GXRendererWii &r_gx, const Transform
 											}
 										}
 									}
-									sp_out[vi] = (wsum > 0.01f) ? (sp / wsum) : p;
-									sn_out[vi] = (wsum > 0.01f) ? (sn / wsum) : n;
+									if (wsum > 0.01f) {
+										float inv_w = 1.0f / wsum;
+										sp_out[vi] = sp * inv_w;
+										sn_out[vi] = sn * inv_w;
+									} else {
+										sp_out[vi] = p;
+										sn_out[vi] = n;
+									}
 								}
 								item.skinned_uvs = cs->uvs.is_empty() ? nullptr : &cs->uvs;
 								item.skinned_indices = cs->indices.is_empty() ? nullptr : &cs->indices;
@@ -711,11 +997,12 @@ static void _collect_3d_items(Node *p_node, GXRendererWii &r_gx, const Transform
 					}
 
 					if (!did_skin) {
-						const Vector<GXRendererWii::Vertex3D> *tris = _get_surface_tris(mesh, s);
-						if (!tris || tris->is_empty()) continue;
-						item.verts_ptr = tris;
+						const CachedIndexedMesh *idx = _get_indexed_surface(mesh, s);
+						if (!idx) continue;
+						if (idx->has_gpu) { item.gpu_mesh = &idx->gpu; } else { item.skinned_pos = idx->pos; item.compact_norm = idx->norm_s8.is_empty() ? nullptr : &idx->norm_s8; item.skinned_uvs = idx->uvs.is_empty() ? nullptr : &idx->uvs; item.compact_idx16 = idx->idx16.is_empty() ? nullptr : &idx->idx16; item.skinned_indices = idx->indices.is_empty() ? nullptr : &idx->indices; item.is_compact = true; }
 					}
 					push_item(item);
+				}
 				}
 			}
 		}
@@ -760,37 +1047,81 @@ static void _collect_3d_items(Node *p_node, GXRendererWii &r_gx, const Transform
 			}
 		}
 #endif
-	} else if (MultiMeshInstance3D *mmi = Object::cast_to<MultiMeshInstance3D>(p_node)) {
-		if (mmi->is_visible_in_tree() && mmi->get_multimesh().is_valid()) {
-			Ref<MultiMesh> mm = mmi->get_multimesh();
-			Ref<Mesh> mesh = mm->get_mesh();
-			if (mesh.is_valid()) {
-				Transform3D base_xform = mmi->get_global_transform();
-				int icount = mm->get_visible_instance_count();
-				if (icount < 0) icount = mm->get_instance_count();
-				icount = MIN(icount, 256);
-				int scount = mesh->get_surface_count();
-				for (int s = 0; s < scount; s++) {
-					const Vector<GXRendererWii::Vertex3D> *tris = _get_surface_tris(mesh, s);
-					if (!tris || tris->is_empty()) continue;
-					Ref<Material> mat = mmi->get_material_override();
-					if (mat.is_null()) mat = mesh->surface_get_material(s);
-					GXRendererWii::MaterialState base_mat;
-					_extract_material(mat, base_mat, r_gx, base_xform, p_cam_xform);
-					bool use_colors = mm->is_using_colors();
-					for (int idx = 0; idx < icount; idx++) {
-						DrawItem3D item;
-						item.xform = base_xform * mm->get_instance_transform(idx);
-						item.cam_dist_sq = item.xform.origin.distance_squared_to(p_cam_xform.origin);
-						item.verts_ptr = tris;
-						item.mat = base_mat;
-						if (use_colors) {
-							item.mat.albedo = item.mat.albedo * mm->get_instance_color(idx);
-						}
-						push_item(item);
-					}
-				}
-			}
+} else if (MultiMeshInstance3D *mmi = Object::cast_to<MultiMeshInstance3D>(p_node)) {
+if (mmi->is_visible_in_tree() && mmi->get_multimesh().is_valid()) {
+Ref<MultiMesh> mm = mmi->get_multimesh();
+Ref<Mesh> mesh = mm->get_mesh();
+if (mesh.is_valid()) {
+int icount = mm->get_visible_instance_count();
+if (icount < 0) icount = mm->get_instance_count();
+icount = MIN(icount, 256);
+if (icount > 0) {
+uint64_t mm_key = (uint64_t)mmi->get_instance_id();
+uint64_t mesh_id = (uint64_t)mesh->get_instance_id();
+bool use_colors = mm->is_using_colors();
+CachedMM &cmm = g_mm_cache[mm_key]; cmm.last_used = g_render_frame;
+if (cmm.instance_count != icount || cmm.mesh_id != mesh_id || cmm.use_colors != use_colors || (g_render_frame - cmm.last_refresh) >= 60) {
+cmm.instance_count = icount; cmm.mesh_id = mesh_id; cmm.use_colors = use_colors; cmm.last_refresh = g_render_frame;
+cmm.bounds = mesh->get_aabb(); cmm.diag = cmm.bounds.size.length();
+cmm.max_dist_sq = (cmm.diag < 2.2f) ? (26.0f * 26.0f) : (64.0f * 64.0f);
+cmm.xforms.resize(icount);
+if (use_colors) cmm.colors.resize(icount); else cmm.colors.clear();
+for (int idx = 0; idx < icount; idx++) {
+cmm.xforms.write[idx] = mm->get_instance_transform(idx);
+if (use_colors) cmm.colors.write[idx] = mm->get_instance_color(idx);
+}
+}
+Transform3D base_xform = mmi->get_global_transform();
+Vector3 cam_pos = p_cam_xform.origin;
+Vector3 cam_fwd = -p_cam_xform.basis.get_column(2);
+float back_pad = -MAX(3.0f, cmm.diag * 1.25f);
+bool mmi_sh = (mmi->get_cast_shadows_setting() != GeometryInstance3D::SHADOW_CASTING_SETTING_OFF);
+float dist_lim_sq = p_shadow_pass ? (24.0f * 24.0f) : cmm.max_dist_sq;
+int vis_i[256]; Transform3D vis_xf[256]; float vis_dsq[256]; int vn = 0;
+const Transform3D *xfp = cmm.xforms.ptr();
+for (int idx = 0; idx < icount; idx++) {
+Transform3D xf = base_xform * xfp[idx];
+Vector3 d = xf.origin - cam_pos;
+float dsq = d.length_squared();
+if (dsq > dist_lim_sq) continue;
+if (!p_shadow_pass && d.dot(cam_fwd) < back_pad) continue;
+if (!p_shadow_pass && _outside_camera_frustum(cmm.bounds, xf, p_frustum)) continue;
+vis_i[vn] = idx; vis_xf[vn] = xf; vis_dsq[vn] = dsq; vn++;
+}
+if (vn > 0) {
+int scount = mesh->get_surface_count();
+const Color *colp = use_colors ? cmm.colors.ptr() : nullptr;
+for (int s = 0; s < scount; s++) {
+const CachedIndexedMesh *idxm = _get_indexed_surface(mesh, s);
+if (!idxm) continue;
+Ref<Material> mat = mmi->get_material_override();
+if (mat.is_null()) mat = mesh->surface_get_material(s);
+GXRendererWii::MaterialState base_mat;
+_extract_material(mat, base_mat, r_gx, base_xform, p_cam_xform);
+const PackedVector2Array *uvs_p = idxm->uvs.is_empty() ? nullptr : &idxm->uvs;
+const PackedInt32Array *ind_p = idxm->indices.is_empty() ? nullptr : &idxm->indices;
+for (int k = 0; k < vn; k++) {
+DrawItem3D item;
+item.cast_shadow = (mmi_sh && vis_dsq[k] < 576.0f);
+item.xform = vis_xf[k];
+item.cam_dist_sq = vis_dsq[k];
+if (idxm->has_gpu) { item.gpu_mesh = &idxm->gpu; } else { item.skinned_pos = idxm->pos; item.compact_norm = idxm->norm_s8.is_empty() ? nullptr : &idxm->norm_s8; item.skinned_uvs = uvs_p; item.compact_idx16 = idxm->idx16.is_empty() ? nullptr : &idxm->idx16; item.skinned_indices = ind_p; item.is_compact = true; }
+item.mat = base_mat;
+if (colp) item.mat.albedo = base_mat.albedo * colp[vis_i[k]];
+push_item(item);
+}
+}
+}
+}
+}
+}	} else if (Label3D *lbl3 = Object::cast_to<Label3D>(p_node)) {
+		if (lbl3->is_visible_in_tree() && !lbl3->get_text().is_empty()) {
+			Label3DItem litem;
+			litem.pos = lbl3->get_global_transform().origin;
+			litem.text = lbl3->get_text();
+			litem.color = lbl3->get_modulate();
+			litem.scale = MAX(0.8f, lbl3->get_font_size() / 24.0f);
+			g_label3d_items.push_back(litem);
 		}
 	} else if (Sprite3D *sp3 = Object::cast_to<Sprite3D>(p_node)) {
 		if (sp3->is_visible_in_tree() && sp3->get_texture().is_valid()) {
@@ -801,10 +1132,10 @@ static void _collect_3d_items(Node *p_node, GXRendererWii &r_gx, const Transform
 			item.xform = sp3->get_global_transform();
 			item.cam_dist_sq = item.xform.origin.distance_squared_to(p_cam_xform.origin);
 			item.owned_verts.resize(6);
-			GXRendererWii::Vertex3D v0{ Vector3(-hw, hh, 0), Vector3(0, 0, 1), Vector2(0, 0), Color(1, 1, 1, 1) };
-			GXRendererWii::Vertex3D v1{ Vector3(hw, hh, 0), Vector3(0, 0, 1), Vector2(1, 0), Color(1, 1, 1, 1) };
-			GXRendererWii::Vertex3D v2{ Vector3(hw, -hh, 0), Vector3(0, 0, 1), Vector2(1, 1), Color(1, 1, 1, 1) };
-			GXRendererWii::Vertex3D v3{ Vector3(-hw, -hh, 0), Vector3(0, 0, 1), Vector2(0, 1), Color(1, 1, 1, 1) };
+			GXRendererWii::Vertex3D v0{ Vector3(-hw, hh, 0), Vector3(0, 0, 1), Vector2(0, 0), 255, 255, 255, 255 };
+			GXRendererWii::Vertex3D v1{ Vector3(hw, hh, 0), Vector3(0, 0, 1), Vector2(1, 0), 255, 255, 255, 255 };
+			GXRendererWii::Vertex3D v2{ Vector3(hw, -hh, 0), Vector3(0, 0, 1), Vector2(1, 1), 255, 255, 255, 255 };
+			GXRendererWii::Vertex3D v3{ Vector3(-hw, -hh, 0), Vector3(0, 0, 1), Vector2(0, 1), 255, 255, 255, 255 };
 			item.owned_verts.write[0] = v0; item.owned_verts.write[1] = v1; item.owned_verts.write[2] = v2;
 			item.owned_verts.write[3] = v0; item.owned_verts.write[4] = v2; item.owned_verts.write[5] = v3;
 			item.mat.albedo = sp3->get_modulate();
@@ -841,10 +1172,10 @@ static void _collect_3d_items(Node *p_node, GXRendererWii &r_gx, const Transform
 			}
 			Vector<GXRendererWii::Vertex3D> quad;
 			quad.resize(6);
-			GXRendererWii::Vertex3D v0{ Vector3(-scl, scl, 0), Vector3(0, 0, 1), Vector2(0, 0), Color(1, 1, 1, 1) };
-			GXRendererWii::Vertex3D v1{ Vector3(scl, scl, 0), Vector3(0, 0, 1), Vector2(1, 0), Color(1, 1, 1, 1) };
-			GXRendererWii::Vertex3D v2{ Vector3(scl, -scl, 0), Vector3(0, 0, 1), Vector2(1, 1), Color(1, 1, 1, 1) };
-			GXRendererWii::Vertex3D v3{ Vector3(-scl, -scl, 0), Vector3(0, 0, 1), Vector2(0, 1), Color(1, 1, 1, 1) };
+			GXRendererWii::Vertex3D v0{ Vector3(-scl, scl, 0), Vector3(0, 0, 1), Vector2(0, 0), 255, 255, 255, 255 };
+			GXRendererWii::Vertex3D v1{ Vector3(scl, scl, 0), Vector3(0, 0, 1), Vector2(1, 0), 255, 255, 255, 255 };
+			GXRendererWii::Vertex3D v2{ Vector3(scl, -scl, 0), Vector3(0, 0, 1), Vector2(1, 1), 255, 255, 255, 255 };
+			GXRendererWii::Vertex3D v3{ Vector3(-scl, -scl, 0), Vector3(0, 0, 1), Vector2(0, 1), 255, 255, 255, 255 };
 			quad.write[0] = v0; quad.write[1] = v1; quad.write[2] = v2;
 			quad.write[3] = v0; quad.write[4] = v2; quad.write[5] = v3;
 			uint64_t pid = (uint64_t)cp3->get_instance_id();
@@ -893,7 +1224,7 @@ static void _collect_3d_items(Node *p_node, GXRendererWii &r_gx, const Transform
 	}
 
 	for (int i = 0; i < p_node->get_child_count(); i++) {
-		_collect_3d_items(p_node->get_child(i), r_gx, p_cam_xform, r_opaque, r_transp);
+		_collect_3d_items(p_node->get_child(i), r_gx, p_cam_xform, p_frustum, p_shadow_pass, r_opaque, r_transp);
 	}
 }
 
@@ -920,6 +1251,7 @@ static float _measure_real_font_width(const Ref<Font> &p_font, int p_font_size, 
 }
 
 static HashMap<uint64_t, Vector2i> g_font_atlas_sizes;
+static HashSet<uint64_t> g_font_prewarmed;
 
 static void _draw_real_font_text(GXRendererWii &r_gx, const Ref<Font> &p_font, int p_font_size, const Vector2 &p_pos, const String &p_text, const Color &p_color) {
 	if (p_text.is_empty()) {
@@ -932,7 +1264,8 @@ static void _draw_real_font_text(GXRendererWii &r_gx, const Ref<Font> &p_font, i
 			RID frid = rids[0];
 			Vector2i fsz(MAX(8, p_font_size), 0);
 			uint64_t base_tkey = 0xF000000000000000ULL ^ ((uint64_t)frid.get_id() << 16) ^ ((uint64_t)fsz.x << 4);
-			if (!r_gx.has_texture(base_tkey)) {
+			if (!g_font_prewarmed.has(base_tkey)) {
+				g_font_prewarmed.insert(base_tkey);
 				for (char32_t ch = 32; ch <= 126; ch++) {
 					int32_t g = ts->font_get_glyph_index(frid, fsz.x, ch, 0);
 					ts->font_get_glyph_texture_idx(frid, fsz, g);
@@ -957,9 +1290,10 @@ static void _draw_real_font_text(GXRendererWii &r_gx, const Ref<Font> &p_font, i
 					if (!r_gx.has_texture(tkey) || !g_font_atlas_sizes.has(tkey)) {
 						Ref<Image> atlas = ts->font_get_texture_image(frid, fsz, tex_idx);
 						if (atlas.is_valid() && !atlas->is_empty()) {
-							r_gx.upload_texture(tkey, atlas);
-							atlas_sz = Vector2i(atlas->get_width(), atlas->get_height());
-							g_font_atlas_sizes[tkey] = atlas_sz;
+							if (r_gx.upload_texture(tkey, atlas)) {
+								atlas_sz = Vector2i(atlas->get_width(), atlas->get_height());
+								g_font_atlas_sizes[tkey] = atlas_sz;
+							}
 						}
 					} else {
 						atlas_sz = g_font_atlas_sizes[tkey];
@@ -1027,6 +1361,21 @@ static bool _wii_btn_debounce_ok() {
 	}
 	last = now ? now : 1;
 	return true;
+}
+
+static void _render_label3d_items(Camera3D *p_cam, GXRendererWii &p_gx) {
+	if (!p_cam || g_label3d_items.is_empty()) {
+		return;
+	}
+	for (int i = 0; i < g_label3d_items.size(); i++) {
+		const Label3DItem &l = g_label3d_items[i];
+		if (p_cam->is_position_behind(l.pos)) {
+			continue;
+		}
+		Vector2 sp = p_cam->unproject_position(l.pos);
+		p_gx.draw_text_2d(sp, l.text, l.scale, l.color);
+	}
+	g_label3d_items.clear();
 }
 
 static void _render_live_2d(Node *p_node, GXRendererWii &r_gx, bool p_ir_valid, const Vector2 &p_ir_pos, bool p_a_just_pressed, bool p_osk_active) {
@@ -1616,21 +1965,68 @@ void DisplayServerWii::swap_buffers() {
 			float ortho_sz = cam->get_size();
 			bool keep_w = (cam->get_keep_aspect_mode() == Camera3D::KEEP_WIDTH);
 
-			if (g_mesh_cache.size() > 256) g_mesh_cache.clear();
-			if (g_skin_cache.size() > 64) { g_skin_cache.clear(); g_skin_bone_map.clear(); }
-			if (g_roughness_cache.size() > 128) g_roughness_cache.clear();
-			if (g_failed_textures.size() > 128) g_failed_textures.clear();
-			if (g_particle_start_time.size() > 128) g_particle_start_time.clear();
-			Vector<DrawItem3D> opaque_items;
-			Vector<DrawItem3D> transp_items;
-			_collect_3d_items(root, gx_renderer, cam_xform, opaque_items, transp_items);
+g_render_frame++;
+g_bakes_this_frame = 0;
+g_tex_uploads_this_frame = 0;
+g_stream_usec_this_frame = 0;
+// avoid mallinfo lag spikes
+if (g_render_frame == 1u || (g_render_frame & 63u) == 0u) {
+#ifdef WII_ENABLED
+uintptr_t a2hi = (uintptr_t)SYS_GetArena2Hi(), a2lo = (uintptr_t)SYS_GetArena2Lo();
+int64_t a2free = (a2hi > a2lo) ? (int64_t)(a2hi - a2lo) : 0;
+if (a2free >= 2 * 1024 * 1024) {
+g_free2_bytes = a2free;
+} else if ((g_render_frame & 255u) == 0u) {
+if (WiiMote *wm_m = WiiMote::get_singleton()) {
+g_free2_bytes = wm_m->get_free_mem2_bytes();
+}
+}
+g_low_mem2 = (g_free2_bytes < 8 * 1024 * 1024);
+#endif
+if (g_free2_bytes < 5 * 1024 * 1024) {
+if (!g_mesh_cache.is_empty()) g_mesh_cache.clear();
+if (!g_skin_cache.is_empty()) { g_skin_cache.clear(); g_skin_bone_map.clear(); }
+if (!g_csg_cache.is_empty()) g_csg_cache.clear();
+}
+}
+if ((g_render_frame & 15u) == 0u) {
+size_t budget = 7168u * 1024u;
+if (g_idx_gpu_bytes > budget) {
+_evict_idx_budget(6656u * 1024u, 600u, 30u);
+}
+uint64_t drop[64]; int dn = 0;
+for (auto it = g_mm_cache.begin(); it != g_mm_cache.end() && dn < 64; ++it) {
+if ((g_render_frame - it->value.last_used) > (g_low_mem2 ? 60u : 180u)) drop[dn++] = it->key;
+}
+for (int i = 0; i < dn; i++) g_mm_cache.erase(drop[i]);
+}
+if (g_mesh_cache.size() > 32) g_mesh_cache.clear();
+if (g_skin_cache.size() > 16) { g_skin_cache.clear(); g_skin_bone_map.clear(); }
+if (g_csg_cache.size() > 16) g_csg_cache.clear();
+if (g_roughness_cache.size() > 128) g_roughness_cache.clear();
+if (g_failed_textures.size() > 128) g_failed_textures.clear();
+if (g_particle_start_time.size() > 128) g_particle_start_time.clear();
+bool shadow_pass = false;
+			const Vector<GXRendererWii::LightInfo> &lights = gx_renderer.get_lights();
+			for (int i = 0; i < lights.size(); i++) {
+				if (!gx_renderer.is_performance_preset() && lights[i].type == GXRendererWii::LIGHT_DIRECTIONAL && lights[i].shadow_enabled) {
+					shadow_pass = true;
+					break;
+				}
+			}
+			const Vector<Plane> frustum = cam->get_frustum();
+			static LocalVector<DrawItem3D> opaque_items;
+			static LocalVector<DrawItem3D> transp_items;
+			opaque_items.clear();
+			transp_items.clear();
+			_collect_3d_items(root, gx_renderer, cam_xform, frustum, shadow_pass, opaque_items, transp_items);
 
 			// Realtime Shadow Pass (if main DirectionalLight3D has shadow_enabled)
 			bool has_shadow_light = false;
 			Vector3 shadow_dir(0.0f, -1.0f, 0.0f);
 			const Vector<GXRendererWii::LightInfo> &fl = gx_renderer.get_lights();
 			for (int li = 0; li < fl.size(); li++) {
-				if (fl[li].type == GXRendererWii::LIGHT_DIRECTIONAL && fl[li].shadow_enabled) {
+				if (shadow_pass && fl[li].type == GXRendererWii::LIGHT_DIRECTIONAL && fl[li].shadow_enabled) {
 					has_shadow_light = true;
 					shadow_dir = fl[li].direction;
 					break;
@@ -1641,8 +2037,7 @@ void DisplayServerWii::swap_buffers() {
 				for (int i = 0; i < opaque_items.size(); i++) {
 					const DrawItem3D &it = opaque_items[i];
 					if (!it.cast_shadow) continue;
-					if (!it.skinned_pos.is_empty()) {
-						gx_renderer.draw_shadow_caster_indexed_3d(it.xform, it.skinned_pos, it.skinned_indices);
+					if (it.gpu_mesh) { gx_renderer.draw_gpu_shadow_caster_3d(it.xform, *it.gpu_mesh); } else if (!it.skinned_pos.is_empty()) { if (it.is_compact && it.compact_idx16) gx_renderer.draw_shadow_caster_indexed16_3d(it.xform, it.skinned_pos, it.compact_idx16); else gx_renderer.draw_shadow_caster_indexed_3d(it.xform, it.skinned_pos, it.skinned_indices);
 					} else {
 						gx_renderer.draw_shadow_caster_3d(it.xform, it.verts_ptr ? *it.verts_ptr : it.owned_verts);
 					}
@@ -1654,10 +2049,13 @@ void DisplayServerWii::swap_buffers() {
 
 			gx_renderer.begin_3d(cam_xform, fov, near_p, far_p, is_ortho, ortho_sz, keep_w);
 
-			for (int i = 0; i < opaque_items.size(); i++) {
+			// sort by texture/mesh/depth for GX cache and early-z
+			if (opaque_items.size() > 1) {
+				opaque_items.sort_custom<OpaqueStateSort>();
+			}
+			for (uint32_t i = 0; i < opaque_items.size(); i++) {
 				const DrawItem3D &it = opaque_items[i];
-				if (!it.skinned_pos.is_empty()) {
-					gx_renderer.draw_indexed_mesh_3d(it.xform, it.skinned_pos, it.skinned_norm, it.skinned_uvs, it.skinned_indices, it.mat);
+				if (it.gpu_mesh) { gx_renderer.draw_gpu_mesh_3d(it.xform, *it.gpu_mesh, it.mat); } else if (!it.skinned_pos.is_empty()) { if (it.is_compact) gx_renderer.draw_indexed_mesh_compact_3d(it.xform, it.skinned_pos, it.compact_norm, it.skinned_uvs, it.compact_idx16, it.skinned_indices, it.mat); else gx_renderer.draw_indexed_mesh_3d(it.xform, it.skinned_pos, it.skinned_norm, it.skinned_uvs, it.skinned_indices, it.mat);
 				} else {
 					gx_renderer.draw_mesh_3d(it.xform, it.verts_ptr ? *it.verts_ptr : it.owned_verts, it.mat);
 				}
@@ -1666,19 +2064,10 @@ void DisplayServerWii::swap_buffers() {
 			gx_renderer.draw_skybox();
 
 			// Back-to-front sort for transparent objects
-			for (int i = 1; i < transp_items.size(); i++) {
-				DrawItem3D key = transp_items[i];
-				int j = i - 1;
-				while (j >= 0 && transp_items[j].cam_dist_sq < key.cam_dist_sq) {
-					transp_items.write[j + 1] = transp_items[j];
-					j--;
-				}
-				transp_items.write[j + 1] = key;
-			}
+			transp_items.sort_custom<TransparentDistanceSort>();
 			for (int i = 0; i < transp_items.size(); i++) {
 				const DrawItem3D &it = transp_items[i];
-				if (!it.skinned_pos.is_empty()) {
-					gx_renderer.draw_indexed_mesh_3d(it.xform, it.skinned_pos, it.skinned_norm, it.skinned_uvs, it.skinned_indices, it.mat);
+				if (it.gpu_mesh) { gx_renderer.draw_gpu_mesh_3d(it.xform, *it.gpu_mesh, it.mat); } else if (!it.skinned_pos.is_empty()) { if (it.is_compact) gx_renderer.draw_indexed_mesh_compact_3d(it.xform, it.skinned_pos, it.compact_norm, it.skinned_uvs, it.compact_idx16, it.skinned_indices, it.mat); else gx_renderer.draw_indexed_mesh_3d(it.xform, it.skinned_pos, it.skinned_norm, it.skinned_uvs, it.skinned_indices, it.mat);
 				} else {
 					gx_renderer.draw_mesh_3d(it.xform, it.verts_ptr ? *it.verts_ptr : it.owned_verts, it.mat);
 				}
@@ -1705,6 +2094,7 @@ void DisplayServerWii::swap_buffers() {
 		bool a_pressed = wm && (wm->is_button_just_pressed(0, WiiMote::BUTTON_A) || wm->is_gc_button_just_pressed(0, WiiMote::GC_A));
 		bool b_pressed = wm && (wm->is_button_just_pressed(0, WiiMote::BUTTON_B) || wm->is_gc_button_just_pressed(0, WiiMote::GC_B));
 		bool osk_active = g_osk_target_id.is_valid();
+		_render_label3d_items(cam, gx_renderer);
 		_render_live_2d(root, gx_renderer, ir_valid, ir_pos, a_pressed, osk_active);
 		if (osk_active) {
 			_render_wii_osk(gx_renderer, ir_valid, ir_pos, a_pressed, b_pressed);
@@ -1712,10 +2102,23 @@ void DisplayServerWii::swap_buffers() {
 
 		if (wm && wm->is_debug_overlay_visible()) {
 			int fps = Engine::get_singleton() ? (int)Engine::get_singleton()->get_frames_per_second() : 0;
-			int64_t mem1_kb = wm->get_free_mem1_bytes() / 1024;
-			double mem2_mb = (double)wm->get_free_mem2_bytes() / (1024.0 * 1024.0);
+			static uint32_t s_hp = 0; static int64_t mem1_kb = 0; static double mem2_mb = 0.0;
+			if ((s_hp++ % 60) == 0) { mem1_kb = wm->get_free_mem1_bytes() / 1024; int64_t f2 = g_free2_bytes;
+#ifdef WII_ENABLED
+if ((s_hp % 60) == 1) {
+size_t idx_b = 0;
+for (auto it = g_indexed_mesh_cache.begin(); it != g_indexed_mesh_cache.end(); ++it) {
+idx_b += it->value.has_gpu ? (size_t)it->value.gpu.gpu_bytes : ((size_t)it->value.pos.size() * 12 + (size_t)it->value.norm_s8.size() + (size_t)it->value.uvs.size() * 8 + (size_t)it->value.idx16.size() * 2 + (size_t)it->value.indices.size() * 4);
+}
+SYS_Report("[WII-MEM] f=%u free2=%.2fMB objs=%d idx=%u(%.2fMB) mm=%u mesh=%u skin=%u csg=%u maxfps=%d\n",
+g_render_frame, (double)f2 / 1048576.0, ObjectDB::get_object_count(),
+(unsigned)g_indexed_mesh_cache.size(), (double)idx_b / 1048576.0,
+(unsigned)g_mm_cache.size(), (unsigned)g_mesh_cache.size(), (unsigned)g_skin_cache.size(), (unsigned)g_csg_cache.size(), Engine::get_singleton() ? Engine::get_singleton()->get_max_fps() : -1);
+}
+#endif
+				g_low_mem2 = (f2 < 8 * 1024 * 1024); mem2_mb = (double)f2 / (1024.0 * 1024.0); }
 			String line1 = "MODERN TEV | FPS: " + itos(fps) + (wm->is_widescreen() ? " | 16:9" : " | 4:3");
-			String line2 = "MEM1: " + itos(mem1_kb) + " KB  MEM2: " + String::num(mem2_mb, 1) + " MB";
+			String line2 = "HEAP: " + String::num(mem2_mb, 1) + " MB  A1: " + itos(mem1_kb) + "K";
 			gx_renderer.draw_rect_2d(Rect2(10, 10, 320, 44), Color(0.05f, 0.08f, 0.14f, 0.82f));
 			gx_renderer.draw_text_2d(Vector2(18, 16), line1, 1.5f, Color(0.35f, 0.85f, 1.0f, 1.0f));
 			gx_renderer.draw_text_2d(Vector2(18, 34), line2, 1.5f, Color(0.92f, 0.95f, 1.0f, 1.0f));
@@ -1753,7 +2156,7 @@ DisplayServerWii::DisplayServerWii(const String &p_rendering_driver, DisplayServ
 	cfg.enable_3d = true;
 	cfg.enable_2d = true;
 	cfg.enable_fog = false;
-	cfg.preset = GXRendererWii::QUALITY_BALANCED;
+	cfg.preset = GXRendererWii::QUALITY_PERFORMANCE;
 
 	if (!gx_renderer.initialize(cfg)) {
 		r_error = ERR_CANT_CREATE;
@@ -1767,12 +2170,25 @@ DisplayServerWii::DisplayServerWii(const String &p_rendering_driver, DisplayServ
 
 	bool ws = gx_renderer.get_config().widescreen_16_9;
 	screen_size = ws ? Size2i(854, 480) : Size2i(640, 480);
+#ifdef WII_ENABLED
+	g_oom_gx_renderer = &gx_renderer;
+	godot_wii_set_oom_purge_callback(_wii_emergency_oom_purge);
+#endif
 	gx_renderer.begin_frame();
 	r_error = OK;
 }
 
 DisplayServerWii::~DisplayServerWii() {
+#ifdef WII_ENABLED
+	godot_wii_set_oom_purge_callback(nullptr);
+	g_oom_gx_renderer = nullptr;
+#endif
 	g_mesh_cache.clear();
+	g_mm_cache.clear();
+	GXRendererWii::sync_gpu();
+	for (auto it = g_indexed_mesh_cache.begin(); it != g_indexed_mesh_cache.end(); ++it) { if (it->value.has_gpu) GXRendererWii::free_gpu_mesh(it->value.gpu); }
+	g_indexed_mesh_cache.clear();
+	g_idx_gpu_bytes = 0;
 	g_skin_cache.clear();
 	g_failed_textures.clear();
 	gx_renderer.shutdown();

@@ -314,6 +314,42 @@ Ref<Image> CompressedTexture2D::load_image_from_file(Ref<FileAccess> f) {
 	Image::Format format = Image::Format(f->get_32());
 
 	if (data_format == DATA_FORMAT_PNG || data_format == DATA_FORMAT_WEBP) {
+#ifdef __wii__
+		// On Wii, GX caps textures at 256x256 without mipmaps.
+		// Seek directly to the first mip level <= 256x256 and skip decoding all larger/smaller mips!
+		uint32_t target_mip = 0;
+		uint32_t mw = w, mh = h;
+		while (target_mip < mipmaps && (mw > 256 || mh > 256)) {
+			mw = MAX(1u, mw >> 1);
+			mh = MAX(1u, mh >> 1);
+			target_mip++;
+		}
+		Ref<Image> chosen_img;
+		for (uint32_t i = 0; i < mipmaps + 1; i++) {
+			uint32_t size = f->get_32();
+			if (i != target_mip) {
+				f->seek(f->get_position() + size);
+				continue;
+			}
+			Vector<uint8_t> pv;
+			ERR_FAIL_COND_V(pv.resize(size) != OK, Ref<Image>());
+			{
+				uint8_t *wr = pv.ptrw();
+				f->get_buffer(wr, size);
+			}
+			if (data_format == DATA_FORMAT_PNG && Image::png_unpacker) {
+				chosen_img = Image::png_unpacker(pv);
+			} else if (data_format == DATA_FORMAT_WEBP && Image::webp_unpacker) {
+				chosen_img = Image::webp_unpacker(pv);
+			}
+		}
+		ERR_FAIL_COND_V(chosen_img.is_null() || chosen_img->is_empty(), Ref<Image>());
+		ERR_FAIL_COND_V(chosen_img->is_compressed() && format != chosen_img->get_format(), Ref<Image>());
+		if (format != chosen_img->get_format()) {
+			chosen_img->convert(format);
+		}
+		return chosen_img;
+#endif
 		//look for a PNG or WebP file inside
 		//mipmaps need to be read independently, they will be later combined
 		Vector<Ref<Image>> mipmap_images;
@@ -323,7 +359,7 @@ Ref<Image> CompressedTexture2D::load_image_from_file(Ref<FileAccess> f) {
 			uint32_t size = f->get_32();
 
 			Vector<uint8_t> pv;
-			pv.resize(size);
+			ERR_FAIL_COND_V(pv.resize(size) != OK, Ref<Image>());
 			{
 				uint8_t *wr = pv.ptrw();
 				f->get_buffer(wr, size);
@@ -370,7 +406,7 @@ Ref<Image> CompressedTexture2D::load_image_from_file(Ref<FileAccess> f) {
 		} else {
 			//rarer use case, but needs to be supported
 			Vector<uint8_t> img_data;
-			img_data.resize(total_size);
+			ERR_FAIL_COND_V(img_data.resize(total_size) != OK, Ref<Image>());
 
 			{
 				uint8_t *wr = img_data.ptrw();

@@ -38,6 +38,9 @@
 #endif
 
 #include <cstdlib>
+#ifdef __wii__
+#include <cstdio>
+#endif
 
 #ifdef DEBUG_ENABLED
 static SafeNumeric<uint64_t> _current_mem_usage;
@@ -78,6 +81,14 @@ void Memory::free_aligned_static(void *p_memory) {
 	free(p);
 }
 
+#ifdef __wii__
+typedef bool (*WiiOomPurgeFn)(size_t p_needed_bytes);
+static WiiOomPurgeFn g_wii_oom_purge_fn = nullptr;
+extern "C" void godot_wii_set_oom_purge_callback(WiiOomPurgeFn p_fn) {
+	g_wii_oom_purge_fn = p_fn;
+}
+#endif
+
 template <bool p_ensure_zero>
 void *Memory::alloc_static(size_t p_bytes, bool p_pad_align) {
 #ifdef DEBUG_ENABLED
@@ -86,13 +97,31 @@ void *Memory::alloc_static(size_t p_bytes, bool p_pad_align) {
 	bool prepad = p_pad_align;
 #endif
 
+	size_t req_bytes = p_bytes + (prepad ? DATA_OFFSET : 0);
 	void *mem;
 	if constexpr (p_ensure_zero) {
-		mem = calloc(1, p_bytes + (prepad ? DATA_OFFSET : 0));
+		mem = calloc(1, req_bytes);
 	} else {
-		mem = malloc(p_bytes + (prepad ? DATA_OFFSET : 0));
+		mem = malloc(req_bytes);
 	}
 
+#ifdef __wii__
+	if (unlikely(!mem) && g_wii_oom_purge_fn) {
+		for (int attempt = 0; attempt < 2 && !mem; attempt++) {
+			if (!g_wii_oom_purge_fn(attempt == 0 ? req_bytes : (size_t)-1)) {
+				break;
+			}
+			if constexpr (p_ensure_zero) {
+				mem = calloc(1, req_bytes);
+			} else {
+				mem = malloc(req_bytes);
+			}
+		}
+	}
+	if (unlikely(!mem)) {
+		fprintf(stderr, "[GODOT-WII OOM] alloc_static(%u) failed\n", (unsigned)req_bytes);
+	}
+#endif
 	ERR_FAIL_NULL_V(mem, nullptr);
 	GodotProfileAlloc(mem, p_bytes + (prepad ? DATA_OFFSET : 0));
 
@@ -149,7 +178,21 @@ void *Memory::realloc_static(void *p_memory, size_t p_bytes, bool p_pad_align) {
 			*s = p_bytes;
 
 			GodotProfileFree(mem);
-			mem = (uint8_t *)realloc(mem, p_bytes + DATA_OFFSET);
+			uint8_t *orig_mem = mem;
+			mem = (uint8_t *)realloc(orig_mem, p_bytes + DATA_OFFSET);
+#ifdef __wii__
+			if (unlikely(!mem) && g_wii_oom_purge_fn) {
+				for (int attempt = 0; attempt < 2 && !mem; attempt++) {
+					if (!g_wii_oom_purge_fn(attempt == 0 ? (p_bytes + DATA_OFFSET) : (size_t)-1)) {
+						break;
+					}
+					mem = (uint8_t *)realloc(orig_mem, p_bytes + DATA_OFFSET);
+				}
+			}
+			if (unlikely(!mem)) {
+				fprintf(stderr, "[GODOT-WII OOM] realloc_static(%u) failed\n", (unsigned)(p_bytes + DATA_OFFSET));
+			}
+#endif
 			ERR_FAIL_NULL_V(mem, nullptr);
 			GodotProfileAlloc(mem, p_bytes + DATA_OFFSET);
 
@@ -161,7 +204,18 @@ void *Memory::realloc_static(void *p_memory, size_t p_bytes, bool p_pad_align) {
 		}
 	} else {
 		GodotProfileFree(mem);
-		mem = (uint8_t *)realloc(mem, p_bytes);
+		uint8_t *orig_mem = mem;
+		mem = (uint8_t *)realloc(orig_mem, p_bytes);
+#ifdef __wii__
+		if (unlikely(!mem && p_bytes > 0) && g_wii_oom_purge_fn) {
+			for (int attempt = 0; attempt < 2 && !mem; attempt++) {
+				if (!g_wii_oom_purge_fn(attempt == 0 ? p_bytes : (size_t)-1)) {
+					break;
+				}
+				mem = (uint8_t *)realloc(orig_mem, p_bytes);
+			}
+		}
+#endif
 
 		ERR_FAIL_COND_V(mem == nullptr && p_bytes > 0, nullptr);
 		GodotProfileAlloc(mem, p_bytes);

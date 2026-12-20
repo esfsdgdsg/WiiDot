@@ -134,6 +134,46 @@ Ref<Image> _webp_unpack(const Vector<uint8_t> &p_buffer) {
 		ERR_FAIL_V_MSG(Ref<Image>(), "Error unpacking WebP image.");
 	}
 
+#ifdef __wii__
+	if (features.width > 256 || features.height > 256) {
+		int sw = features.width;
+		int sh = features.height;
+		if (sw >= sh) {
+			sh = MAX(4, (sh * 256) / sw);
+			sw = 256;
+		} else {
+			sw = MAX(4, (sw * 256) / sh);
+			sh = 256;
+		}
+		int bpp = features.has_alpha ? 4 : 3;
+		int datasize = sw * sh * bpp;
+		Vector<uint8_t> dst_image;
+		ERR_FAIL_COND_V(dst_image.resize(datasize) != OK, Ref<Image>());
+		uint8_t *dst_w = dst_image.ptrw();
+		ERR_FAIL_NULL_V(dst_w, Ref<Image>());
+
+		WebPDecoderConfig config;
+		if (!WebPInitDecoderConfig(&config)) {
+			ERR_FAIL_V_MSG(Ref<Image>(), "Failed initializing WebP decoder config.");
+		}
+		config.options.use_scaling = 1;
+		config.options.scaled_width = sw;
+		config.options.scaled_height = sh;
+		config.output.colorspace = features.has_alpha ? MODE_RGBA : MODE_RGB;
+		config.output.u.RGBA.rgba = dst_w;
+		config.output.u.RGBA.stride = sw * bpp;
+		config.output.u.RGBA.size = (size_t)datasize;
+		config.output.is_external_memory = 1;
+
+		VP8StatusCode st = WebPDecode(r, size, &config);
+		WebPFreeDecBuffer(&config.output);
+		ERR_FAIL_COND_V_MSG(st != VP8_STATUS_OK, Ref<Image>(), "Failed decoding WebP image.");
+
+		Ref<Image> img = memnew(Image(sw, sh, false, features.has_alpha ? Image::FORMAT_RGBA8 : Image::FORMAT_RGB8, dst_image));
+		return img;
+	}
+#endif
+
 	Vector<uint8_t> dst_image;
 	int datasize = features.width * features.height * (features.has_alpha ? 4 : 3);
 	ERR_FAIL_COND_V(dst_image.resize(datasize) != OK, Ref<Image>());

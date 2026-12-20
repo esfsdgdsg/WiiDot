@@ -127,10 +127,31 @@ public:
 		Vector3 position;
 		Vector3 normal;
 		Vector2 uv;
-		Color color;
+		uint8_t r = 255, g = 255, b = 255, a = 255;
 	};
 
-	struct MaterialState {
+	struct GpuMesh {
+int16_t *pos_s16 = nullptr;
+int8_t *nrm_s8 = nullptr;
+void *uv_buf = nullptr;
+uint8_t *dl_buf = nullptr;
+uint32_t dl_size = 0;
+uint32_t gpu_bytes = 0;
+Vector3 mid;
+Vector3 half = Vector3(1, 1, 1);
+uint8_t has_nrm = 0;
+uint8_t has_uv = 0;
+uint8_t uv_is_f32 = 0;
+uint8_t idx_is_8 = 0;
+uint8_t vtxfmt = 4;
+};
+
+static bool build_gpu_mesh(GpuMesh &r_out, const Vector<Vector3> &p_pos, const Vector<Vector3> *p_nrm, const PackedVector2Array *p_uv, const PackedInt32Array *p_idx, bool p_want_uv = true);
+static void free_gpu_mesh(GpuMesh &r_gm);
+	static void sync_gpu();
+	static void defer_free_gpu_mesh(GpuMesh &r_gm);
+
+struct MaterialState {
 		uint64_t texture_key = 0;
 		uint64_t normal_texture_key = 0;
 		float normal_scale = 1.0f;
@@ -166,6 +187,8 @@ private:
 		void *buffer = nullptr;
 		int width = 0;
 		int height = 0;
+		uint32_t bytes = 0;
+		uint32_t last_used_frame = 0;
 #ifdef WII_ENABLED
 		GXTexObj tex_obj;
 		GXTexObj tex_obj_near;
@@ -173,6 +196,9 @@ private:
 	};
 
 	Config config;
+	// Reuse GX state for consecutive simple opaque draws.
+	bool simple_material_valid = false;
+	MaterialState simple_material;
 	bool initialized = false;
 	void *xfb[2] = { nullptr, nullptr };
 	void *gp_fifo = nullptr;
@@ -187,29 +213,29 @@ private:
 	float cam_far = 4000.0f;
 	Vector<LightInfo> frame_lights;
 	HashMap<uint64_t, TexEntry> texture_cache;
-	uint8_t active_light_mask = 0;
-	uint8_t active_spec_mask = 0;
-	float last_spec_shininess = -1.0f;
-
-	// Realtime shadow map (256x256 GX_TF_Z8) + Z-ramp (256x4 GX_TF_I8) + Normal bump light lookup (64x64 GX_TF_I8)
-	uint8_t *shadow_tex_buf = nullptr;
-	uint8_t *shadow_ramp_buf = nullptr;
-	uint8_t *normal_light_buf = nullptr;
-	bool shadow_active = false;
-	Transform3D shadow_light_view;
-	float shadow_half_extent = 16.0f;
-	float shadow_near = 1.0f;
-	float shadow_far = 65.0f;
-
+uint8_t active_light_mask = 0;
+uint8_t active_spec_mask = 0;
+float last_spec_shininess = -1.0f;
+uint32_t frame_counter = 0;
+bool frame_has_local_light = false;
+enum { SHADOW_MAP_SIZE = 128 };
+uint8_t *shadow_tex_buf = nullptr;
+uint8_t *shadow_ramp_buf = nullptr;
+uint8_t *normal_light_buf = nullptr;
+bool shadow_active = false;
+bool shadow_pass_open = false;
+int shadow_caster_count = 0;
+Transform3D shadow_light_view;
+float shadow_half_extent = 16.0f;
+float shadow_near = 1.0f;
+float shadow_far = 65.0f;
 #ifdef WII_ENABLED
-	GXRModeObj *rmode = nullptr;
-	Mtx44 projection_3d;
-	Mtx44 projection_2d;
-	Mtx view_matrix;
-	Mtx view_rot_only;
-	GXTexObj shadow_tex_obj;
-	GXTexObj shadow_ramp_obj;
-	GXTexObj normal_light_obj;
+struct SpecLightCache { bool valid = false; GXColor color = { 0, 0, 0, 255 }; guVector dir_v = { 0.f, 0.f, -1.f }; };
+SpecLightCache spec_cache[4];
+bool cached_fog_valid = false; u8 cached_fog_type = GX_FOG_NONE; float cached_fog_start = 0.f, cached_fog_end = 1.f; GXColor cached_fog_color = { 0, 0, 0, 0 };
+GXRModeObj *rmode = nullptr;
+Mtx44 projection_3d; Mtx44 projection_2d; Mtx view_matrix; Mtx view_rot_only;
+GXTexObj shadow_tex_obj; GXTexObj shadow_ramp_obj; GXTexObj normal_light_obj;
 #endif
 
 	void _apply_quality_preset();
@@ -235,10 +261,15 @@ public:
 
 	const Config &get_config() const { return config; }
 	void set_quality_preset(QualityPreset p_preset);
+	bool is_performance_preset() const { return config.preset == QUALITY_PERFORMANCE; }
 	void set_widescreen(bool p_enabled) { config.widescreen_16_9 = p_enabled; }
 	void set_clear_color(const Color &p_color);
 	void set_ambient_color(const Color &p_color) { ambient_color = p_color; }
-	void set_tonemap(const TonemapState &p_tm) { tonemap = p_tm; }
+	void set_tonemap(const TonemapState &p_tm) { tonemap = p_tm;
+#ifdef WII_ENABLED
+		cached_fog_valid = false;
+#endif
+	}
 	void set_sky(const SkyState &p_sky) { sky_state = p_sky; }
 	void set_fog(bool p_enabled, float p_start, float p_end, const Color &p_color, bool p_exponential = false);
 	void set_lights(const Vector<LightInfo> &p_lights) { frame_lights = p_lights; }
@@ -247,6 +278,7 @@ public:
 	bool has_texture(uint64_t p_key) const { return texture_cache.has(p_key); }
 	bool upload_texture(uint64_t p_key, const Ref<Image> &p_image);
 	void clear_textures();
+	size_t purge_textures_for_oom(size_t p_target_bytes);
 
 	void begin_frame();
 	void end_frame();
@@ -254,6 +286,8 @@ public:
 	void begin_shadow_pass(const Transform3D &p_camera_transform, const Vector3 &p_light_dir, float p_extent = 16.0f);
 	void draw_shadow_caster_3d(const Transform3D &p_model_transform, const Vector<Vertex3D> &p_vertices);
 	void draw_shadow_caster_indexed_3d(const Transform3D &p_model_transform, const Vector<Vector3> &p_pos, const PackedInt32Array *p_indices);
+	void draw_shadow_caster_indexed16_3d(const Transform3D &p_model_transform, const Vector<Vector3> &p_pos, const Vector<uint16_t> *p_idx16);
+	void draw_gpu_shadow_caster_3d(const Transform3D &p_model_transform, const GpuMesh &p_gm);
 	void end_shadow_pass();
 	void clear_shadow_state() { shadow_active = false; }
 
@@ -261,6 +295,8 @@ public:
 	void draw_skybox();
 	void draw_mesh_3d(const Transform3D &p_model_transform, const Vector<Vertex3D> &p_vertices, const MaterialState &p_mat);
 	void draw_indexed_mesh_3d(const Transform3D &p_model_transform, const Vector<Vector3> &p_pos, const Vector<Vector3> &p_norm, const PackedVector2Array *p_uvs, const PackedInt32Array *p_indices, const MaterialState &p_mat);
+	void draw_indexed_mesh_compact_3d(const Transform3D &p_model_transform, const Vector<Vector3> &p_pos, const Vector<int8_t> *p_norm_s8, const PackedVector2Array *p_uvs, const Vector<uint16_t> *p_idx16, const PackedInt32Array *p_idx32, const MaterialState &p_mat);
+	void draw_gpu_mesh_3d(const Transform3D &p_model_transform, const GpuMesh &p_gm, const MaterialState &p_mat);
 	void end_3d();
 
 	void begin_2d();
