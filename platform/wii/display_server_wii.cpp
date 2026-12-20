@@ -48,14 +48,6 @@
 #include "scene/3d/camera_3d.h"
 #include "scene/3d/cpu_particles_3d.h"
 #include "scene/3d/label_3d.h"
-
-struct Label3DItem {
-	Vector3 pos;
-	String text;
-	Color color;
-	float scale;
-};
-static Vector<Label3DItem> g_label3d_items;
 #include "scene/3d/light_3d.h"
 #include "scene/3d/mesh_instance_3d.h"
 #include "scene/3d/multimesh_instance_3d.h"
@@ -86,6 +78,16 @@ static Vector<Label3DItem> g_label3d_items;
 #include "scene/resources/3d/sky_material.h"
 #include "scene/resources/environment.h"
 #include "scene/resources/font.h"
+#include "scene/theme/theme_db.h"
+
+struct Label3DItem {
+	Vector3 pos;
+	String text;
+	Color color;
+	Ref<Font> font;
+	int font_size = 16;
+};
+static Vector<Label3DItem> g_label3d_items;
 #include "scene/resources/material.h"
 #include "scene/resources/wii_material.h"
 #include "scene/resources/mesh.h"
@@ -1120,7 +1122,11 @@ push_item(item);
 			litem.pos = lbl3->get_global_transform().origin;
 			litem.text = lbl3->get_text();
 			litem.color = lbl3->get_modulate();
-			litem.scale = MAX(0.8f, lbl3->get_font_size() / 24.0f);
+			litem.font = lbl3->get_font();
+			if (litem.font.is_null() && ThemeDB::get_singleton()) {
+				litem.font = ThemeDB::get_singleton()->get_fallback_font();
+			}
+			litem.font_size = CLAMP(lbl3->get_font_size() / 2, 12, 32);
 			g_label3d_items.push_back(litem);
 		}
 	} else if (Sprite3D *sp3 = Object::cast_to<Sprite3D>(p_node)) {
@@ -1373,7 +1379,8 @@ static void _render_label3d_items(Camera3D *p_cam, GXRendererWii &p_gx) {
 			continue;
 		}
 		Vector2 sp = p_cam->unproject_position(l.pos);
-		p_gx.draw_text_2d(sp, l.text, l.scale, l.color);
+		float tw = _measure_real_font_width(l.font, l.font_size, l.text);
+		_draw_real_font_text(p_gx, l.font, l.font_size, Vector2(sp.x - tw * 0.5f, sp.y - (float)l.font_size * 0.5f), l.text, l.color);
 	}
 	g_label3d_items.clear();
 }
@@ -2000,9 +2007,9 @@ if ((g_render_frame - it->value.last_used) > (g_low_mem2 ? 60u : 180u)) drop[dn+
 }
 for (int i = 0; i < dn; i++) g_mm_cache.erase(drop[i]);
 }
-if (g_mesh_cache.size() > 32) g_mesh_cache.clear();
-if (g_skin_cache.size() > 16) { g_skin_cache.clear(); g_skin_bone_map.clear(); }
-if (g_csg_cache.size() > 16) g_csg_cache.clear();
+if (g_mesh_cache.size() > 128) g_mesh_cache.clear();
+if (g_skin_cache.size() > 64) { g_skin_cache.clear(); g_skin_bone_map.clear(); }
+if (g_csg_cache.size() > 128) g_csg_cache.clear();
 if (g_roughness_cache.size() > 128) g_roughness_cache.clear();
 if (g_failed_textures.size() > 128) g_failed_textures.clear();
 if (g_particle_start_time.size() > 128) g_particle_start_time.clear();

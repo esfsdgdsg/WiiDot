@@ -50,7 +50,7 @@ Error AudioDriverWii::init() {
 #endif
 	mix_rate = 32000;
 	speaker_mode = SPEAKER_MODE_STEREO;
-	buffer_frames = 512;
+	buffer_frames = 640;
 
 	mix_buffer = memnew_arr(int32_t, buffer_frames * 2);
 	pcm_buffers[0] = (int16_t *)memalign(WII_DMA_ALIGN, buffer_frames * 2 * sizeof(int16_t));
@@ -77,9 +77,18 @@ void AudioDriverWii::poll_audio() {
 		return;
 	}
 
+#ifdef WII_ENABLED
+	// dont overwrite buffer while asnd is still using both slots
+	int st = ASND_StatusVoice(0);
+	if (st == SND_WORKING) {
+		return;
+	}
+#endif
+
 	audio_server_process(buffer_frames, mix_buffer);
 
 	int16_t *dst = pcm_buffers[active_pcm];
+	bool has_audio = false;
 	for (int i = 0; i < buffer_frames * 2; i++) {
 		int32_t sample = mix_buffer[i] >> 16;
 		if (sample > 32767) {
@@ -87,12 +96,18 @@ void AudioDriverWii::poll_audio() {
 		} else if (sample < -32768) {
 			sample = -32768;
 		}
+		if (sample != 0) {
+			has_audio = true;
+		}
 		dst[i] = (int16_t)sample;
 	}
 
 #ifdef WII_ENABLED
+	if (st == SND_UNUSED && !has_audio) {
+		return;
+	}
 	DCFlushRange(dst, buffer_frames * 2 * sizeof(int16_t));
-	if (ASND_StatusVoice(0) == SND_UNUSED) {
+	if (st == SND_UNUSED) {
 		ASND_SetVoice(0, VOICE_STEREO_16BIT, mix_rate, 0, dst, buffer_frames * 2 * sizeof(int16_t), 255, 255, nullptr);
 	} else {
 		ASND_AddVoice(0, dst, buffer_frames * 2 * sizeof(int16_t));

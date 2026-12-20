@@ -1080,7 +1080,8 @@ const Basis &b = p_model_transform.basis; const Vector3 &o = p_model_transform.o
 Mtx model = { { b.rows[0][0],b.rows[0][1],b.rows[0][2],o.x }, { b.rows[1][0],b.rows[1][1],b.rows[1][2],o.y }, { b.rows[2][0],b.rows[2][1],b.rows[2][2],o.z } }, mv;
 guMtxConcat(view_matrix, model, mv); GX_LoadPosMtxImm(mv, GX_PNMTX0);
 if (!p_mat.unshaded) _load_fast_nrm_mtx(mv, b);
-u8 idx_cull = (p_mat.cull_mode == 0) ? GX_CULL_FRONT : ((p_mat.cull_mode == 1) ? GX_CULL_BACK : GX_CULL_NONE);
+bool neg_scale = (b.determinant() < 0.0f);
+u8 idx_cull = (p_mat.cull_mode == 2) ? GX_CULL_NONE : ((p_mat.cull_mode == 1) ? (neg_scale ? GX_CULL_FRONT : GX_CULL_BACK) : (neg_scale ? GX_CULL_BACK : GX_CULL_FRONT));
 if ((int)idx_cull != g_last_cull_mode) { GX_SetCullMode(idx_cull); g_last_cull_mode = (int)idx_cull; }
 TexEntry *te_i = (p_mat.texture_key != 0) ? texture_cache.getptr(p_mat.texture_key) : nullptr;
 u8 flags = (p_mat.unshaded ? 1 : 0) | (p_mat.transparent ? 2 : 0) | (te_i ? 4 : 0);
@@ -1107,7 +1108,8 @@ const Basis &b = p_m.basis; const Vector3 &o = p_m.origin;
 Mtx model = { { b.rows[0][0],b.rows[0][1],b.rows[0][2],o.x }, { b.rows[1][0],b.rows[1][1],b.rows[1][2],o.y }, { b.rows[2][0],b.rows[2][1],b.rows[2][2],o.z } }, mv;
 guMtxConcat(view_matrix, model, mv); GX_LoadPosMtxImm(mv, GX_PNMTX0);
 if (!p_mat.unshaded) _load_fast_nrm_mtx(mv, b);
-u8 idx_cull = (p_mat.cull_mode == 0) ? GX_CULL_FRONT : ((p_mat.cull_mode == 1) ? GX_CULL_BACK : GX_CULL_NONE);
+bool neg_scale = (b.determinant() < 0.0f);
+u8 idx_cull = (p_mat.cull_mode == 2) ? GX_CULL_NONE : ((p_mat.cull_mode == 1) ? (neg_scale ? GX_CULL_FRONT : GX_CULL_BACK) : (neg_scale ? GX_CULL_BACK : GX_CULL_FRONT));
 if ((int)idx_cull != g_last_cull_mode) { GX_SetCullMode(idx_cull); g_last_cull_mode = (int)idx_cull; }
 TexEntry *te_i = (p_mat.texture_key != 0) ? texture_cache.getptr(p_mat.texture_key) : nullptr;
 u8 flags = (p_mat.unshaded ? 1 : 0) | (p_mat.transparent ? 2 : 0) | (te_i ? 4 : 0);
@@ -1366,7 +1368,8 @@ const Vector3 &md = p_gm.mid, &hf = p_gm.half;
 for (int r = 0; r < 3; r++) { mvp[r][0]=mv[r][0]*hf.x; mvp[r][1]=mv[r][1]*hf.y; mvp[r][2]=mv[r][2]*hf.z; mvp[r][3]=mv[r][0]*md.x+mv[r][1]*md.y+mv[r][2]*md.z+mv[r][3]; }
 GX_LoadPosMtxImm(mvp, GX_PNMTX0);
 
-u8 cull = (p_mat.cull_mode == 0) ? GX_CULL_FRONT : ((p_mat.cull_mode == 1) ? GX_CULL_BACK : GX_CULL_NONE);
+bool neg_scale = (b.determinant() < 0.0f);
+u8 cull = (p_mat.cull_mode == 2) ? GX_CULL_NONE : ((p_mat.cull_mode == 1) ? (neg_scale ? GX_CULL_FRONT : GX_CULL_BACK) : (neg_scale ? GX_CULL_BACK : GX_CULL_FRONT));
 if ((int)cull != g_last_cull_mode) { GX_SetCullMode(cull); g_last_cull_mode = (int)cull; }
 TexEntry *te = (p_gm.has_uv && p_mat.texture_key != 0) ? texture_cache.getptr(p_mat.texture_key) : nullptr;
 u8 flags = (u8)(0x10u | (want_lit ? 0u : 1u) | (p_mat.transparent ? 2u : 0u) | (te ? 4u : 0u));
@@ -1419,9 +1422,9 @@ void GXRendererWii::draw_mesh_3d(const Transform3D &p_model_transform, const Vec
 	if (p_mat.cull_mode == 2) {
 		gx_cull = GX_CULL_NONE;
 	} else if (p_mat.cull_mode == 1) {
-		gx_cull = neg_scale ? GX_CULL_BACK : GX_CULL_FRONT;
-	} else {
 		gx_cull = neg_scale ? GX_CULL_FRONT : GX_CULL_BACK;
+	} else {
+		gx_cull = neg_scale ? GX_CULL_BACK : GX_CULL_FRONT;
 	}
 	if ((int)gx_cull != g_last_cull_mode) {
 		GX_SetCullMode(gx_cull);
