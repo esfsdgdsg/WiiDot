@@ -93,7 +93,45 @@ def get_flags():
         "builtin_pcre2_with_jit": False,
         "disable_3d": False,
         "disable_advanced_gui": True,
-        "optimize": "size",
+        "module_astcenc_enabled": False,
+        "module_fbx_enabled": False,
+        "module_jolt_physics_enabled": False,
+        "module_jsonrpc_enabled": False,
+        "module_mbedtls_enabled": False,
+        "module_mobile_vr_enabled": False,
+        "module_freetype_enabled": True,
+        "module_text_server_fb_enabled": True,
+        "module_navigation_2d_enabled": False,
+        "module_navigation_3d_enabled": False,
+        "module_text_server_adv_enabled": False,
+        "module_tinyexr_enabled": False,
+        "module_upnp_enabled": False,
+        "module_vhacd_enabled": False,
+        "module_visual_shader_enabled": False,
+        "module_webrtc_enabled": False,
+        "module_websocket_enabled": False,
+        "module_basis_universal_enabled": False,
+        "module_betsy_enabled": False,
+        "module_camera_enabled": False,
+        "module_cvtt_enabled": False,
+        "module_dds_enabled": False,
+        "module_etcpak_enabled": False,
+        "module_glslang_enabled": False,
+        "module_interactive_music_enabled": False,
+        "module_ktx_enabled": False,
+        "module_lightmapper_rd_enabled": False,
+        "module_meshoptimizer_enabled": False,
+        "module_msdfgen_enabled": False,
+        "module_objectdb_profiler_enabled": False,
+        "module_openxr_enabled": False,
+        "module_raycast_enabled": False,
+        "module_texture_streaming_enabled": False,
+        "module_theora_enabled": False,
+        "module_webxr_enabled": False,
+        "module_xatlas_unwrap_enabled": False,
+        "accesskit": False,
+        "graphite": False,
+        "optimize": "size_extra",
     }
 
 
@@ -125,15 +163,21 @@ def configure(env: "SConsEnvironment"):
     env["ARCOM"] = "${TEMPFILE('$AR $ARFLAGS $TARGET $SOURCES', '$ARCOMSTR')}"
     env["LINKCOM"] = "${TEMPFILE('$LINK -o $TARGET $LINKFLAGS $__RPATH $SOURCES $_LIBDIRFLAGS $_LIBFLAGS', '$LINKCOMSTR')}"
 
-    # Nintendo Wii Broadway PowerPC 750CL flags (size-optimized to fit in 24MB MEM1)
+    # Nintendo Wii Broadway PowerPC 750CL flags (aggressive size optimization to fit under 20MB DOL & in 24MB MEM1)
     arch_flags = [
-        "-Os",
+        "-Oz",
         "-mrvl",
         "-mcpu=750",
         "-meabi",
         "-mhard-float",
         "-ffunction-sections",
         "-fdata-sections",
+        "-fmerge-all-constants",
+        "-ffp-contract=fast",
+        "-fno-ident",
+        "-fno-math-errno",
+        "-fno-trapping-math",
+        "-fno-stack-protector",
         "-fno-unwind-tables",
         "-fno-asynchronous-unwind-tables",
         "-fno-strict-aliasing",
@@ -148,10 +192,18 @@ def configure(env: "SConsEnvironment"):
             "-meabi",
             "-mhard-float",
             "-Wl,--gc-sections",
+            "-Wl,-O1",
             "-Wl,--wrap=__libogc_panic",
+            "-Wl,--wrap=_stat_r",
             "-Wl,-Map=bin/godot_wii.map",
         ]
     )
+
+    if env["lto"] != "none":
+        env["AR"] = "powerpc-eabi-gcc-ar"
+        env["RANLIB"] = "powerpc-eabi-gcc-ranlib"
+        env.Append(CCFLAGS=["-flto=auto"])
+        env.Append(LINKFLAGS=["-flto=auto", "-Oz"])
 
     # Platform defines
     env.Append(

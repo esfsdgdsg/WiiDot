@@ -67,7 +67,7 @@ struct ZstdDecompressorContext {
 
 			zstd_d_ctx = ZSTD_createDCtx();
 			if (p_zstd_long_distance_matching) {
-				ZSTD_DCtx_setParameter(zstd_d_ctx, ZSTD_d_windowLogMax, p_zstd_window_log_size);
+				{ if (zstd_d_ctx) { ZSTD_DCtx_setParameter(zstd_d_ctx, ZSTD_d_windowLogMax, p_zstd_window_log_size); } }
 			}
 			zstd_long_distance_matching = p_zstd_long_distance_matching;
 			zstd_window_log_size = p_zstd_window_log_size;
@@ -230,6 +230,7 @@ int64_t Compression::decompress(uint8_t *p_dst, int64_t p_dst_max_size, const ui
 			thread_local ZstdDecompressorContext decompressor_ctx;
 			decompressor_ctx.invalidate(zstd_long_distance_matching, zstd_window_log_size);
 
+			if (!decompressor_ctx.zstd_d_ctx) { return -1; }
 			size_t ret = ZSTD_decompressDCtx(decompressor_ctx.zstd_d_ctx, p_dst, p_dst_max_size, p_src, p_src_size);
 			return (int64_t)ret;
 		} break;

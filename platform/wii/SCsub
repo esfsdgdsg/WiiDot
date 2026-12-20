@@ -7,13 +7,17 @@ Import("env")
 wii_files = [
     "wii_main.cpp",
     "os_wii.cpp",
-    "display_server_wii.cpp",
-    "gx_renderer_wii.cpp",
     "audio_driver_wii.cpp",
     "wii_mote_singleton.cpp",
 ]
 
-prog = env.add_program("#bin/godot", wii_files)
+# Compile hot GX rendering and display loop files at -O2 for Broadway PPC750CL frame rate
+env_wii_hot = env.Clone()
+env_wii_hot["CCFLAGS"] = [f for f in env_wii_hot["CCFLAGS"] if f not in ("-Oz", "-Os")]
+env_wii_hot.Append(CCFLAGS=["-O3"])
+wii_hot_objs = env_wii_hot.Object(["display_server_wii.cpp", "gx_renderer_wii.cpp"])
+
+prog = env.add_program("#bin/godot", wii_files + wii_hot_objs)
 
 
 def _align_dol_32(target, source, env):

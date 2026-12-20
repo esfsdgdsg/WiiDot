@@ -325,7 +325,7 @@ void OS_Wii::run() {
 			break;
 		}
 		if (DisplayServer::get_singleton()) {
-			DisplayServer::get_singleton()->swap_buffers();
+			// DUP-REMOVED: DisplayServer::get_singleton()->swap_buffers();
 		}
 	}
 

@@ -42,6 +42,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <malloc.h>
 #include <gccore.h>
 #include <wiiuse/wpad.h>
 
@@ -620,7 +621,14 @@ int64_t WiiMote::get_free_mem1_bytes() const {
 }
 
 int64_t WiiMote::get_free_mem2_bytes() const {
-	return (int64_t)((uintptr_t)SYS_GetArena2Hi() - (uintptr_t)SYS_GetArena2Lo());
+	int64_t arena = (int64_t)((uintptr_t)SYS_GetArena2Hi() - (uintptr_t)SYS_GetArena2Lo());
+#ifdef WII_ENABLED
+	struct mallinfo mi = mallinfo();
+	if (mi.fordblks > 0) {
+		arena += (int64_t)mi.fordblks;
+	}
+#endif
+	return arena;
 }
 
 bool WiiMote::is_sd_mounted() const {

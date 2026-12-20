@@ -36,11 +36,15 @@
 
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
+#include <sys/stat.h>
 
 #ifdef WII_ENABLED
+#include <errno.h>
 #include <fat.h>
 #include <gccore.h>
 #include <ogc/lwp_watchdog.h>
+#include <sys/iosupport.h>
 #include <unistd.h>
 #include <wiiuse/wpad.h>
 
@@ -108,11 +112,53 @@ static void _xfb_draw_text(u32 *p_xfb, int p_stride_u32, int p_x, int p_y, const
 	}
 }
 
+extern "C" int __real__stat_r(struct _reent *r, const char *path, struct stat *st);
+extern "C" int __wrap__stat_r(struct _reent *r, const char *path, struct stat *st) {
+	if (!path || path[0] == '\0') {
+		if (r) {
+			r->_errno = ENOENT;
+		}
+		return -1;
+	}
+	// Avoid libsysbase _stat_r null devoptab dereference (offset 0x20) on unmounted or default-less devices.
+	int dev = FindDevice(path);
+	if (dev < 0 || !devoptab_list[dev] || !devoptab_list[dev]->stat_r) {
+		if (r) {
+			r->_errno = ENODEV;
+		}
+		return -1;
+	}
+	return __real__stat_r(r, path, st);
+}
+
+static void _return_to_hbc() {
+	AUDIO_StopDMA();
+	GX_AbortFrame();
+	// Check Homebrew Channel reload stub magic "STUBHAXX" at 0x80001804.
+	volatile const u32 *stub = (volatile const u32 *)0x80001804;
+	if (stub[0] == 0x53545542u && stub[1] == 0x48415858u) {
+		void (*hbc_reload)(void) = (void (*)(void))0x80001800u;
+		hbc_reload();
+	}
+	SYS_ResetSystem(SYS_RETURNTOMENU, 0, 0);
+}
+
 extern "C" void __wrap___libogc_panic(u32 p_except, void *p_ctx) {
 	(void)p_ctx;
 	AUDIO_StopDMA();
 	GX_AbortFrame();
 	SYS_Report("[GODOT-WII] Calm error screen (code=%u). Returning to Homebrew Channel.\n", (unsigned)p_except);
+SYS_Report("[GODOT-WII-SDFIX2] panic raw ctx=%p\n", p_ctx);
+uintptr_t ca = (uintptr_t)p_ctx;
+if (p_ctx && (ca & 3u) == 0u && ((ca >= 0x80000000u && ca < 0x817FF000u) || (ca >= 0xC0000000u && ca < 0xC17FF000u) || (ca >= 0x90000000u && ca < 0x93FFF000u))) {
+const u32 *w = (const u32 *)p_ctx;
+SYS_Report("[GODOT-WII-SDFIX2] ctx[0..7]: %08x %08x %08x %08x %08x %08x %08x %08x\n",
+(unsigned)w[0], (unsigned)w[1], (unsigned)w[2], (unsigned)w[3],
+(unsigned)w[4], (unsigned)w[5], (unsigned)w[6], (unsigned)w[7]);
+SYS_Report("[GODOT-WII-SDFIX2] ctx[8..15] (r2..r9): %08x %08x %08x %08x %08x %08x %08x %08x\n",
+(unsigned)w[8], (unsigned)w[9], (unsigned)w[10], (unsigned)w[11],
+(unsigned)w[12], (unsigned)w[13], (unsigned)w[14], (unsigned)w[15]);
+}
 
 	void *fb = VIDEO_GetCurrentFramebuffer();
 	if ((uintptr_t)fb >= 0xC0000000u && (uintptr_t)fb < 0xC1800000u) {
@@ -131,17 +177,15 @@ extern "C" void __wrap___libogc_panic(u32 p_except, void *p_ctx) {
 	}
 
 	u64 start = gettime();
-	while (ticks_to_millisecs(gettime() - start) < 5000) {
-		WPAD_ScanPads();
+	while (ticks_to_millisecs(gettime() - start) < 3000) {
 		PAD_ScanPads();
-		u32 wb = WPAD_ButtonsDown(0);
 		u16 gb = PAD_ButtonsDown(0);
-		if ((wb & (WPAD_BUTTON_A | WPAD_BUTTON_HOME | WPAD_BUTTON_PLUS)) || (gb & (PAD_BUTTON_A | PAD_BUTTON_START)) || SYS_ResetButtonDown()) {
+		if ((gb & (PAD_BUTTON_A | PAD_BUTTON_START)) || SYS_ResetButtonDown()) {
 			break;
 		}
 		VIDEO_WaitVSync();
 	}
-	exit(0);
+	_return_to_hbc();
 }
 #endif
 
@@ -201,7 +245,7 @@ static const char *_detect_pck() {
 			}
 			// Copy small/medium PCK into heap so Arena2Hi stays intact (~20MB more MEM2).
 			// Only cap Arena2Hi if we must read in-place at 0x92000000.
-			uint8_t *pck_copy = (sz <= 12 * 1024 * 1024) ? (uint8_t *)malloc(sz) : nullptr;
+			uintptr_t a2hi = (uintptr_t)SYS_GetArena2Hi(); size_t reclaimable = (a2hi > (uintptr_t)WII_EMBEDDED_PCK_ADDR) ? (size_t)(a2hi - (uintptr_t)WII_EMBEDDED_PCK_ADDR) : 0; uint8_t *pck_copy = (sz <= 12 * 1024 * 1024 && reclaimable > (size_t)sz) ? (uint8_t *)malloc(sz) : nullptr;
 			if (pck_copy) {
 				memcpy(pck_copy, hdr + 8, sz);
 				wii_set_embedded_pck(pck_copy, sz);
@@ -221,12 +265,70 @@ static const char *_detect_pck() {
 		"sd:/game.pck",
 	};
 	for (int i = 0; i < 3; i++) {
-		FILE *f = fopen(candidates[i], "rb");
-		if (f) {
-			fclose(f);
-			return candidates[i];
-		}
-	}
+FILE *f = fopen(candidates[i], "rb");
+if (f) {
+fseek(f, 0, SEEK_END);
+long sz = ftell(f);
+fseek(f, 0, SEEK_SET);
+#ifdef WII_ENABLED
+SYS_Report("[GODOT-WII-SDFIX2] Opened %s (sz=%ld)\n", candidates[i], sz);
+#endif
+if (sz > 0 && sz <= 4 * 1024 * 1024) {
+uint8_t *buf = (uint8_t *)malloc((size_t)sz);
+if (buf) {
+size_t got = 0;
+while (got < (size_t)sz) {
+size_t chunk = (size_t)sz - got;
+if (chunk > 65536) chunk = 65536;
+size_t n = fread(buf + got, 1, chunk, f);
+if (n == 0) break;
+got += n;
+}
+fclose(f);
+if (got == (size_t)sz) {
+wii_set_embedded_pck(buf, (uint64_t)sz);
+#ifdef WII_ENABLED
+SYS_Report("[GODOT-WII-SDFIX2] Preloaded %s to %p (%ld bytes)\n", candidates[i], buf, sz);
+static const char *cfg_cands[] = {
+"wii_config.ini",
+"sd:/apps/godot_wii/wii_config.ini",
+"sd:/wii_config.ini",
+};
+for (int ci = 0; ci < 3; ci++) {
+FILE *cf = fopen(cfg_cands[ci], "rb");
+if (cf) {
+fseek(cf, 0, SEEK_END);
+long csz = ftell(cf);
+fseek(cf, 0, SEEK_SET);
+if (csz > 0 && csz < 16384) {
+char *cbuf = (char *)malloc((size_t)csz + 1);
+if (cbuf) {
+size_t cgot = fread(cbuf, 1, (size_t)csz, cf);
+cbuf[cgot] = '\0';
+wii_set_embedded_cfg(cbuf, (uint32_t)cgot);
+SYS_Report("[GODOT-WII-SDFIX2] Preloaded %s (%u bytes)\n", cfg_cands[ci], (unsigned)cgot);
+}
+}
+fclose(cf);
+break;
+}
+}
+fatUnmount("sd:");
+fatUnmount("usb:");
+SYS_Report("[GODOT-WII-SDFIX2] Unmounted FAT before Main::setup()\n");
+#endif
+return "wii_mem2.pck";
+}
+free(buf);
+} else {
+fclose(f);
+}
+} else {
+fclose(f);
+}
+return candidates[i];
+}
+}
 	return nullptr;
 }
 
@@ -301,7 +403,7 @@ int main(int argc, char *argv[]) {
 	Main::cleanup();
 #ifdef WII_ENABLED
 	WPAD_Shutdown();
-	exit(0);
+	_return_to_hbc();
 #endif
 	return 0;
 }
