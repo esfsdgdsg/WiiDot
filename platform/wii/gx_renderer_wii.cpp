@@ -877,6 +877,23 @@ Vector2i GXRendererWii::get_2d_overscan_padding() const {
 #endif
 }
 
+void GXRendererWii::set_vfilter_enabled(bool p_enabled) {
+#ifdef WII_ENABLED
+	if (initialized && rmode) {
+		static u8 vf_3tap[7] = { 0, 0, 12, 40, 12, 0, 0 };
+		GX_SetCopyFilter(rmode->aa, rmode->sample_pattern, p_enabled ? GX_TRUE : GX_FALSE, vf_3tap);
+	}
+#endif
+}
+
+void GXRendererWii::set_dither_enabled(bool p_enabled) {
+#ifdef WII_ENABLED
+	if (initialized) {
+		GX_SetDither(p_enabled ? GX_TRUE : GX_FALSE);
+	}
+#endif
+}
+
 void GXRendererWii::set_clear_color(const Color &p_color) {
 	clear_color = p_color;
 #ifdef WII_ENABLED

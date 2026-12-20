@@ -79,6 +79,10 @@ void WiiMote::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("is_button_just_pressed", "channel", "button"), &WiiMote::is_button_just_pressed);
 	ClassDB::bind_method(D_METHOD("is_button_just_released", "channel", "button"), &WiiMote::is_button_just_released);
 	ClassDB::bind_method(D_METHOD("get_dpad_vector", "channel", "sideways"), &WiiMote::get_dpad_vector, DEFVAL(0), DEFVAL(false));
+	ClassDB::bind_method(D_METHOD("is_any_button_just_pressed", "channel"), &WiiMote::is_any_button_just_pressed, DEFVAL(0));
+	ClassDB::bind_method(D_METHOD("is_home_pressed"), &WiiMote::is_home_pressed);
+	ClassDB::bind_method(D_METHOD("set_wiimote_timeout", "seconds"), &WiiMote::set_wiimote_timeout);
+	ClassDB::bind_method(D_METHOD("disconnect_wiimote", "channel"), &WiiMote::disconnect_wiimote);
 
 	// IR Pointer
 	ClassDB::bind_method(D_METHOD("is_ir_valid", "channel"), &WiiMote::is_ir_valid, DEFVAL(0));
@@ -118,6 +122,7 @@ void WiiMote::_bind_methods() {
 
 	// GameCube Controller
 	ClassDB::bind_method(D_METHOD("is_gc_connected", "port"), &WiiMote::is_gc_connected, DEFVAL(0));
+	ClassDB::bind_method(D_METHOD("get_gc_connected_count"), &WiiMote::get_gc_connected_count);
 	ClassDB::bind_method(D_METHOD("is_gc_button_pressed", "port", "button"), &WiiMote::is_gc_button_pressed);
 	ClassDB::bind_method(D_METHOD("is_gc_button_just_pressed", "port", "button"), &WiiMote::is_gc_button_just_pressed);
 	ClassDB::bind_method(D_METHOD("is_gc_button_just_released", "port", "button"), &WiiMote::is_gc_button_just_released);
@@ -158,6 +163,11 @@ void WiiMote::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("is_widescreen"), &WiiMote::is_widescreen);
 	ClassDB::bind_method(D_METHOD("set_2d_overscan_padding", "pad_x", "pad_y"), &WiiMote::set_2d_overscan_padding);
 	ClassDB::bind_method(D_METHOD("get_2d_overscan_padding"), &WiiMote::get_2d_overscan_padding);
+	ClassDB::bind_method(D_METHOD("set_vfilter_enabled", "enabled"), &WiiMote::set_vfilter_enabled);
+	ClassDB::bind_method(D_METHOD("set_dither_enabled", "enabled"), &WiiMote::set_dither_enabled);
+	ClassDB::bind_method(D_METHOD("get_fps"), &WiiMote::get_fps);
+	ClassDB::bind_method(D_METHOD("get_wiidot_version"), &WiiMote::get_wiidot_version);
+	ClassDB::bind_method(D_METHOD("debug_log", "msg"), &WiiMote::debug_log);
 	ClassDB::bind_method(D_METHOD("is_progressive_480p"), &WiiMote::is_progressive_480p);
 	ClassDB::bind_method(D_METHOD("get_tv_region"), &WiiMote::get_tv_region);
 	ClassDB::bind_method(D_METHOD("set_clear_color", "color"), &WiiMote::set_clear_color);
@@ -173,6 +183,10 @@ void WiiMote::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("load_data", "filename"), &WiiMote::load_data);
 	ClassDB::bind_method(D_METHOD("has_save_data", "filename"), &WiiMote::has_save_data);
 	ClassDB::bind_method(D_METHOD("delete_save_data", "filename"), &WiiMote::delete_save_data);
+	ClassDB::bind_method(D_METHOD("list_saves"), &WiiMote::list_saves);
+	ClassDB::bind_method(D_METHOD("save_json", "filename", "dict"), &WiiMote::save_json);
+	ClassDB::bind_method(D_METHOD("load_json", "filename"), &WiiMote::load_json);
+	ClassDB::bind_method(D_METHOD("get_system_datetime"), &WiiMote::get_system_datetime);
 	ClassDB::bind_method(D_METHOD("get_system_language"), &WiiMote::get_system_language);
 	ClassDB::bind_method(D_METHOD("get_sensor_bar_position"), &WiiMote::get_sensor_bar_position);
 	ClassDB::bind_method(D_METHOD("get_sound_mode"), &WiiMote::get_sound_mode);
@@ -345,5 +359,19 @@ int WiiMote::get_sound_mode() const { return 1; }
 String WiiMote::get_nickname() const { return "Wii"; }
 bool WiiMote::is_dolphin_emulator() const { return false; }
 int64_t WiiMote::get_uptime_ms() const { return 0; }
+bool WiiMote::is_any_button_just_pressed(int p_channel) const { return false; }
+bool WiiMote::is_home_pressed() const { return false; }
+void WiiMote::set_wiimote_timeout(int p_seconds) {}
+void WiiMote::disconnect_wiimote(int p_channel) {}
+int WiiMote::get_gc_connected_count() const { return 0; }
+void WiiMote::set_vfilter_enabled(bool p_enabled) {}
+void WiiMote::set_dither_enabled(bool p_enabled) {}
+float WiiMote::get_fps() const { return 60.0f; }
+String WiiMote::get_wiidot_version() const { return "0.4.2"; }
+void WiiMote::debug_log(const String &p_msg) { print_line(p_msg); }
+PackedStringArray WiiMote::list_saves() const { return PackedStringArray(); }
+bool WiiMote::save_json(const String &p_filename, const Dictionary &p_dict) { return false; }
+Dictionary WiiMote::load_json(const String &p_filename) const { return Dictionary(); }
+Dictionary WiiMote::get_system_datetime() const { return Dictionary(); }
 
 #endif

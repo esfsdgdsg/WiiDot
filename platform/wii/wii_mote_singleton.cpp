@@ -34,7 +34,9 @@
 
 #include "display_server_wii.h"
 
+#include "core/config/engine.h"
 #include "core/config/project_settings.h"
+#include "core/io/json.h"
 #include "core/input/input.h"
 #include "core/input/input_event.h"
 #include "core/os/os.h"
@@ -43,6 +45,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
+#include <dirent.h>
 #include <malloc.h>
 #include <sys/stat.h>
 #include <gccore.h>
@@ -829,6 +833,97 @@ bool WiiMote::is_dolphin_emulator() const {
 
 int64_t WiiMote::get_uptime_ms() const {
 	return OS::get_singleton() ? (int64_t)OS::get_singleton()->get_ticks_msec() : 0;
+}
+
+bool WiiMote::is_any_button_just_pressed(int p_channel) const {
+	if (!_valid_chan(p_channel)) return false;
+	return g_channels[p_channel].buttons_down != 0;
+}
+
+bool WiiMote::is_home_pressed() const {
+	for (int i = 0; i < MAX_CHANNELS; i++) {
+		if (g_channels[i].buttons_down & BUTTON_HOME) return true;
+	}
+	return false;
+}
+
+void WiiMote::set_wiimote_timeout(int p_seconds) {
+	WPAD_SetIdleTimeout((u32)CLAMP(p_seconds, 10, 3600));
+}
+
+void WiiMote::disconnect_wiimote(int p_channel) {
+	if (_valid_chan(p_channel)) WPAD_Disconnect(p_channel);
+}
+
+int WiiMote::get_gc_connected_count() const {
+	int c = 0;
+	for (int p = 0; p < 4; p++) {
+		if (g_gc_connected_mask & (1u << p)) c++;
+	}
+	return c;
+}
+
+void WiiMote::set_vfilter_enabled(bool p_enabled) {
+	DisplayServerWii *ds = Object::cast_to<DisplayServerWii>(DisplayServer::get_singleton());
+	if (ds && ds->get_gx_renderer()) ds->get_gx_renderer()->set_vfilter_enabled(p_enabled);
+}
+
+void WiiMote::set_dither_enabled(bool p_enabled) {
+	DisplayServerWii *ds = Object::cast_to<DisplayServerWii>(DisplayServer::get_singleton());
+	if (ds && ds->get_gx_renderer()) ds->get_gx_renderer()->set_dither_enabled(p_enabled);
+}
+
+float WiiMote::get_fps() const {
+	return Engine::get_singleton() ? (float)Engine::get_singleton()->get_frames_per_second() : 0.0f;
+}
+
+String WiiMote::get_wiidot_version() const { return "0.4.2"; }
+
+void WiiMote::debug_log(const String &p_msg) {
+	CharString cs = p_msg.utf8();
+	SYS_Report("[GAME] %s\n", cs.get_data());
+}
+
+PackedStringArray WiiMote::list_saves() const {
+	PackedStringArray out;
+	DIR *dir = opendir("sd:/wiidot_saves");
+	if (!dir) return out;
+	while (struct dirent *ent = readdir(dir)) {
+		if (ent->d_name[0] == '.') continue;
+		out.push_back(String::utf8(ent->d_name));
+	}
+	closedir(dir);
+	return out;
+}
+
+bool WiiMote::save_json(const String &p_filename, const Dictionary &p_dict) {
+	String text = JSON::stringify(p_dict);
+	PackedByteArray bytes = text.to_utf8_buffer();
+	return save_data(p_filename, bytes);
+}
+
+Dictionary WiiMote::load_json(const String &p_filename) const {
+	PackedByteArray bytes = load_data(p_filename);
+	if (bytes.is_empty()) return Dictionary();
+	String text = String::utf8((const char *)bytes.ptr(), bytes.size());
+	Variant v = JSON::parse_string(text);
+	return (v.get_type() == Variant::DICTIONARY) ? Dictionary(v) : Dictionary();
+}
+
+Dictionary WiiMote::get_system_datetime() const {
+	Dictionary d;
+	time_t now = time(nullptr);
+	struct tm *t = localtime(&now);
+	if (t) {
+		d["year"] = t->tm_year + 1900;
+		d["month"] = t->tm_mon + 1;
+		d["day"] = t->tm_mday;
+		d["hour"] = t->tm_hour;
+		d["minute"] = t->tm_min;
+		d["second"] = t->tm_sec;
+		d["weekday"] = t->tm_wday;
+	}
+	return d;
 }
 
 #endif

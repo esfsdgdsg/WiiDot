@@ -18,6 +18,8 @@ All functions are safe to call in the desktop editor (they return sensible defau
 | `get_connected_count()` | `int` | Number of currently connected Wiimotes (`0..4`). |
 | `get_battery_level(channel = 0)` | `float` | Battery level from `0.0` (empty) to `1.0` (full). |
 | `get_extension_type(channel = 0)` | `int` | Attached extension (`EXT_NONE`, `EXT_NUNCHUK`, `EXT_CLASSIC`, `EXT_MOTIONPLUS`). |
+| `set_wiimote_timeout(seconds)` | `void` | Sets Wiimote idle auto-sleep timeout in seconds. |
+| `disconnect_wiimote(channel)` | `void` | Disconnects the Wiimote on `channel` (`0..3`). |
 
 ---
 
@@ -28,6 +30,8 @@ All functions are safe to call in the desktop editor (they return sensible defau
 | `is_button_pressed(channel, button)` | `bool` | `true` while button is held. |
 | `is_button_just_pressed(channel, button)` | `bool` | `true` on the frame button was pressed. |
 | `is_button_just_released(channel, button)` | `bool` | `true` on the frame button was released. |
+| `is_any_button_just_pressed(channel = 0)` | `bool` | `true` if any button on Wiimote `channel` was pressed this frame (great for "Press Any Button" screens). |
+| `is_home_pressed()` | `bool` | `true` if HOME was just pressed on any connected Wiimote or Classic Controller. |
 | `get_dpad_vector(channel = 0, sideways = false)` | `Vector2` | Normalized D-Pad direction vector. Set `sideways = true` for NES-style horizontal Wiimote grip. |
 
 **Button Constants:**
@@ -112,6 +116,7 @@ if wii.is_button_just_pressed(0, WiiMote.BUTTON_2):
 | Method | Returns | Description |
 |---|---|---|
 | `is_gc_connected(port = 0)` | `bool` | `true` if a GameCube controller is plugged into `port` (`0..3`). |
+| `get_gc_connected_count()` | `int` | Number of currently connected GameCube controllers (`0..4`). |
 | `is_gc_button_pressed(port, button)` | `bool` | `true` while GC button is held. |
 | `is_gc_button_just_pressed(port, button)` | `bool` | `true` on press frame. |
 | `is_gc_button_just_released(port, button)` | `bool` | `true` on release frame. |
@@ -151,6 +156,9 @@ Save files are automatically written to `sd:/wiidot_saves/<filename>` on real Wi
 | `load_data(filename)` | `PackedByteArray` | Reads save bytes (empty `PackedByteArray` if not found). |
 | `has_save_data(filename)` | `bool` | Returns `true` if the save file exists. |
 | `delete_save_data(filename)` | `bool` | Deletes the save file. |
+| `list_saves()` | `PackedStringArray` | Lists all save filenames in `sd:/wiidot_saves/`. |
+| `save_json(filename, dict)` | `bool` | Serializes a `Dictionary` to JSON and saves it to `sd:/wiidot_saves/<filename>`. |
+| `load_json(filename)` | `Dictionary` | Loads and parses a JSON `Dictionary` from `sd:/wiidot_saves/<filename>` (empty `Dictionary` on error). |
 | `is_sd_mounted()` | `bool` | `true` if `sd:/` is mounted and readable. |
 | `is_usb_mounted()` | `bool` | `true` if `usb:/` storage is mounted and readable. |
 
@@ -180,6 +188,9 @@ if wii.has_save_data("slot1.json"):
 | `set_clear_color(color)` | `void` | Sets hardware EFB clear color. |
 | `set_ambient_light(color)` | `void` | Sets global GX ambient light color. |
 | `set_debug_overlay_visible(visible)` / `is_debug_overlay_visible()` | `void` / `bool` | Toggle the on-screen FPS / MEM1 / MEM2 debug overlay. |
+| `set_vfilter_enabled(enabled)` | `void` | Toggle hardware GX vertical copy filter (deflicker). |
+| `set_dither_enabled(enabled)` | `void` | Toggle hardware GX framebuffer dithering. |
+| `get_fps()` | `float` | Current smoothed rendering FPS. |
 | `flush_gpu_caches()` | `void` | Syncs GPU and clears cached GPU meshes/textures (ideal between levels). |
 
 ---
@@ -196,6 +207,9 @@ if wii.has_save_data("slot1.json"):
 | `get_nickname()` | `String` | Console nickname set in Wii System Settings. |
 | `is_dolphin_emulator()` | `bool` | `true` when running inside Dolphin Emulator, `false` on real Wii hardware. |
 | `get_uptime_ms()` | `int` | Monotonic uptime in milliseconds since boot. |
+| `get_system_datetime()` | `Dictionary` | Current Wii RTC clock as `{year, month, day, hour, minute, second, weekday}`. |
+| `get_wiidot_version()` | `String` | Returns the WiiDot engine version string (e.g. `"0.4.2"`). |
+| `debug_log(msg)` | `void` | Prints a `[GAME]` line directly to Dolphin OSReport / Wii console log. |
 | `return_to_loader()` | `void` | Exits cleanly back to the Homebrew Channel. |
 | `reboot_to_wii_menu()` | `void` | Reboots the console to the Wii System Menu. |
 | `power_off()` | `void` | Powers off the Nintendo Wii. |

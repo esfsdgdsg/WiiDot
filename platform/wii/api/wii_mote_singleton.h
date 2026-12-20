@@ -128,6 +128,10 @@ public:
 	bool is_button_just_pressed(int p_channel, int p_button) const;
 	bool is_button_just_released(int p_channel, int p_button) const;
 	Vector2 get_dpad_vector(int p_channel = 0, bool p_sideways = false) const;
+	bool is_any_button_just_pressed(int p_channel = 0) const;
+	bool is_home_pressed() const;
+	void set_wiimote_timeout(int p_seconds);
+	void disconnect_wiimote(int p_channel);
 
 	// IR Pointer (Sensor Bar)
 	bool is_ir_valid(int p_channel = 0) const;
@@ -167,6 +171,7 @@ public:
 
 	// GameCube Controller (Ports 0..3)
 	bool is_gc_connected(int p_port = 0) const;
+	int get_gc_connected_count() const;
 	bool is_gc_button_pressed(int p_port, int p_button) const;
 	bool is_gc_button_just_pressed(int p_port, int p_button) const;
 	bool is_gc_button_just_released(int p_port, int p_button) const;
@@ -207,6 +212,11 @@ public:
 	bool is_widescreen() const;
 	void set_2d_overscan_padding(int p_pad_x, int p_pad_y);
 	Vector2i get_2d_overscan_padding() const;
+	void set_vfilter_enabled(bool p_enabled);
+	void set_dither_enabled(bool p_enabled);
+	float get_fps() const;
+	String get_wiidot_version() const;
+	void debug_log(const String &p_msg);
 	bool is_progressive_480p() const;
 	String get_tv_region() const;
 	void set_clear_color(const Color &p_color);
@@ -222,6 +232,10 @@ public:
 	PackedByteArray load_data(const String &p_filename) const;
 	bool has_save_data(const String &p_filename) const;
 	bool delete_save_data(const String &p_filename);
+	PackedStringArray list_saves() const;
+	bool save_json(const String &p_filename, const Dictionary &p_dict);
+	Dictionary load_json(const String &p_filename) const;
+	Dictionary get_system_datetime() const;
 	String get_system_language() const;
 	int get_sensor_bar_position() const;
 	int get_sound_mode() const;

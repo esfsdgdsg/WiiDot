@@ -402,7 +402,6 @@ void EditorExportPlatformWii::get_export_options(List<ExportOption> *r_options) 
 	r_options->push_back(ExportOption(PropertyInfo(Variant::BOOL, "input/enable_nunchuk"), true));
 	r_options->push_back(ExportOption(PropertyInfo(Variant::BOOL, "input/enable_motionplus"), false));
 
-	r_options->push_back(ExportOption(PropertyInfo(Variant::BOOL, "packaging/embed_pck_in_dol"), true));
 	r_options->push_back(ExportOption(PropertyInfo(Variant::BOOL, "packaging/generate_meta_xml"), true));
 }
 
@@ -627,18 +626,12 @@ Error EditorExportPlatformWii::export_project(const Ref<EditorExportPreset> &p_p
 		return err;
 	}
 
-	// 3. Check Wii memory limits & either embed game.pck in MEM2 or offload to SD card
+	// 3. Check Wii MEM1 limit
 	const uint64_t WII_MEM1_LIMIT = 24ULL * 1024ULL * 1024ULL;
-	const uint64_t WII_MEM2_WARN_LIMIT = 24ULL * 1024ULL * 1024ULL;
-	const bool embed_pck = bool(p_preset->get("packaging/embed_pck_in_dol"));
 
 	uint64_t dol_size = 0;
 	if (Ref<FileAccess> df = FileAccess::open(p_path, FileAccess::READ); df.is_valid()) {
 		dol_size = df->get_length();
-	}
-	uint64_t pck_size = 0;
-	if (Ref<FileAccess> pf = FileAccess::open(pck_path, FileAccess::READ); pf.is_valid()) {
-		pck_size = pf->get_length();
 	}
 
 	if (dol_size > WII_MEM1_LIMIT) {
@@ -646,19 +639,8 @@ Error EditorExportPlatformWii::export_project(const Ref<EditorExportPreset> &p_p
 				vformat(TTR("The Wii .dol template is %.2f MB, exceeding the Wii's 24 MB MEM1 limit. Use a smaller template or disable unused modules."), (double)dol_size / (1024.0 * 1024.0)));
 	}
 
-	if (embed_pck) {
-		if (pck_size > WII_MEM2_WARN_LIMIT) {
-			add_message(EXPORT_MESSAGE_WARNING, TTR("Wii Memory Warning"),
-					vformat(TTR("game.pck is %.2f MB (over 24 MB). Consider compressing textures/audio or disabling 'packaging/embed_pck_in_dol' to offload game.pck to the SD card."), (double)pck_size / (1024.0 * 1024.0)));
-		}
-		err = _inject_pck_into_dol_mem2(p_path, pck_path);
-		if (err != OK) {
-			add_message(EXPORT_MESSAGE_WARNING, TTR("Export"), TTR("Could not embed game.pck into .dol; copy game.pck beside boot.dol on SD card."));
-		}
-	} else {
-		add_message(EXPORT_MESSAGE_INFO, TTR("SD Card Offload"),
-				TTR("packaging/embed_pck_in_dol is disabled. Copy game.pck alongside your .dol file on the Wii SD card."));
-	}
+	add_message(EXPORT_MESSAGE_INFO, TTR("Wii SD/USB Export"),
+			TTR("Copy apps/<gamename>/ and pcks/<gamename>/game.pck to the root of your Wii SD card or USB drive."));
 
 	// 4. Write Homebrew Channel meta.xml, 128x48 icon.png, and ready-to-copy apps/<name>/ folder
 	if (bool(p_preset->get("packaging/generate_meta_xml"))) {
@@ -728,8 +710,7 @@ Error EditorExportPlatformWii::export_project(const Ref<EditorExportPreset> &p_p
 			if (FileAccess::exists(base_dir.path_join("wii_config.ini"))) {
 				hbc_da->copy(base_dir.path_join("wii_config.ini"), hbc_dir.path_join("wii_config.ini"));
 			}
-			if (!embed_pck && FileAccess::exists(pck_path)) {
-				hbc_da->copy(pck_path, hbc_dir.path_join("game.pck"));
+			if (FileAccess::exists(pck_path)) {
 				String pcks_dir = base_dir.path_join("pcks").path_join(safe_name.to_lower());
 				if (hbc_da->make_dir_recursive(pcks_dir) == OK) {
 					hbc_da->copy(pck_path, pcks_dir.path_join("game.pck"));
