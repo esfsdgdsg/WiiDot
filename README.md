@@ -39,7 +39,7 @@ Download the latest **WiiDot Editor and Export Templates** .zip file from the **
 3. Finally, click on **Export Project…** to save your exported game as boot.dol. If SD card offloading has been selected, game.pck will also be in the folder.
 
 ### 3. Play
-- **To play on a real Nintendo Wii:** Copy boot.dol to the sd:/apps/wiidot/ directory (And put game.pck into the main root folder of the usb. Which techincally only allows for one game per usb... but ill change that.) then start up the Homebrew Channel to play your exported game.
+- **To play on a real Nintendo Wii:** Copy `apps/<gamename>/` (containing `boot.dol`, `meta.xml`, `icon.png`) and `pcks/<gamename>/game.pck` to the root of your SD card or USB drive, then launch it from the Homebrew Channel.
 - **To play using Dolphin Emulator:** Simply drag and drop boot.dol in Dolphin.
 
 ---

@@ -730,6 +730,10 @@ Error EditorExportPlatformWii::export_project(const Ref<EditorExportPreset> &p_p
 			}
 			if (!embed_pck && FileAccess::exists(pck_path)) {
 				hbc_da->copy(pck_path, hbc_dir.path_join("game.pck"));
+				String pcks_dir = base_dir.path_join("pcks").path_join(safe_name.to_lower());
+				if (hbc_da->make_dir_recursive(pcks_dir) == OK) {
+					hbc_da->copy(pck_path, pcks_dir.path_join("game.pck"));
+				}
 			}
 		}
 	}

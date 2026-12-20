@@ -196,7 +196,7 @@ extern void wii_set_embedded_cfg(const char *p_ptr, uint32_t p_len);
 #define WII_EMBEDDED_PCK_ADDR 0x92000000u
 
 // check if export_plugin stuffed game.pck into MEM2, otherwise fall back to SD card
-static const char *_detect_pck() {
+static const char *_detect_pck(const char *p_argv0) {
 #ifdef WII_ENABLED
 	const uint8_t *hdr = (const uint8_t *)WII_EMBEDDED_PCK_ADDR;
 	if (hdr[0] == 'W' && hdr[1] == 'P' && hdr[2] == 'K' && hdr[3] == 'Z') {
@@ -260,19 +260,49 @@ static const char *_detect_pck() {
 	}
 	fatInitDefault();
 #endif
-	static const char *candidates[] = {
-		"game.pck",
-		"sd:/apps/godot_wii/game.pck",
-		"sd:/game.pck",
-	};
-	for (int i = 0; i < 3; i++) {
-FILE *f = fopen(candidates[i], "rb");
+	// extract <gamename> from argv[0] (e.g. sd:/apps/GAME/boot.dol -> game)
+	static char pck_paths[10][256];
+	int num_cands = 0;
+	char game_name[96] = {};
+	char game_lower[96] = {};
+	if (p_argv0 && p_argv0[0]) {
+		const char *last_slash = strrchr(p_argv0, '/');
+		if (!last_slash) last_slash = strrchr(p_argv0, '\\');
+		if (last_slash && last_slash > p_argv0) {
+			const char *prev = last_slash - 1;
+			while (prev > p_argv0 && *prev != '/' && *prev != '\\') prev--;
+			if (*prev == '/' || *prev == '\\') prev++;
+			size_t len = (size_t)(last_slash - prev);
+			if (len > 0 && len < sizeof(game_name) - 1) {
+				memcpy(game_name, prev, len);
+				game_name[len] = '\0';
+				for (size_t k = 0; k < len; k++) {
+					char c = game_name[k];
+					game_lower[k] = (c >= 'A' && c <= 'Z') ? (char)(c - 'A' + 'a') : c;
+				}
+				game_lower[len] = '\0';
+			}
+		}
+	}
+	if (game_lower[0]) {
+		snprintf(pck_paths[num_cands++], 256, "sd:/pcks/%s/game.pck", game_lower);
+		snprintf(pck_paths[num_cands++], 256, "usb:/pcks/%s/game.pck", game_lower);
+		snprintf(pck_paths[num_cands++], 256, "sd:/apps/%s/game.pck", game_name);
+		snprintf(pck_paths[num_cands++], 256, "usb:/apps/%s/game.pck", game_name);
+	}
+	snprintf(pck_paths[num_cands++], 256, "game.pck");
+	snprintf(pck_paths[num_cands++], 256, "sd:/apps/godot_wii/game.pck");
+	snprintf(pck_paths[num_cands++], 256, "sd:/game.pck");
+	snprintf(pck_paths[num_cands++], 256, "usb:/game.pck");
+
+	for (int i = 0; i < num_cands; i++) {
+FILE *f = fopen(pck_paths[i], "rb");
 if (f) {
 fseek(f, 0, SEEK_END);
 long sz = ftell(f);
 fseek(f, 0, SEEK_SET);
 #ifdef WII_ENABLED
-SYS_Report("[GODOT-WII-SDFIX2] Opened %s (sz=%ld)\n", candidates[i], sz);
+SYS_Report("[GODOT-WII-SDFIX2] Opened %s (sz=%ld)\n", pck_paths[i], sz);
 #endif
 if (sz > 0 && sz <= 4 * 1024 * 1024) {
 uint8_t *buf = (uint8_t *)malloc((size_t)sz);
@@ -289,7 +319,7 @@ fclose(f);
 if (got == (size_t)sz) {
 wii_set_embedded_pck(buf, (uint64_t)sz);
 #ifdef WII_ENABLED
-SYS_Report("[GODOT-WII-SDFIX2] Preloaded %s to %p (%ld bytes)\n", candidates[i], buf, sz);
+SYS_Report("[GODOT-WII-SDFIX2] Preloaded %s to %p (%ld bytes)\n", pck_paths[i], buf, sz);
 static const char *cfg_cands[] = {
 "wii_config.ini",
 "sd:/apps/godot_wii/wii_config.ini",
@@ -327,7 +357,7 @@ fclose(f);
 } else {
 fclose(f);
 }
-return candidates[i];
+return pck_paths[i];
 }
 }
 	return nullptr;
@@ -378,7 +408,7 @@ int main(int argc, char *argv[]) {
 #endif
 	OS_Wii os;
 
-	const char *pck = _detect_pck();
+	const char *pck = _detect_pck((argc > 0 && argv) ? argv[0] : nullptr);
 	if (!pck) {
 #ifdef WII_ENABLED
 		SYS_Report("[GODOT-WII] No game.pck found (export a Godot project to boot.dol). Showing status screen.\n");
