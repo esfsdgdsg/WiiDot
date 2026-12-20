@@ -260,12 +260,13 @@ bool GXRendererWii::initialize(const Config &p_config) {
 		return false;
 	}
 
-	// fill 16:9 widescreen properly on real wii
+	// fill 16:9 monitor edge-to-edge on real wii
 	if (CONF_GetAspectRatio() == CONF_ASPECT_16_9) {
 		config.widescreen_16_9 = true;
-		rmode->viWidth = 678;
-		u16 max_w = ((rmode->viTVMode >> 2) == VI_PAL) ? VI_MAX_WIDTH_PAL : VI_MAX_WIDTH_NTSC;
-		rmode->viXOrigin = (max_w - rmode->viWidth) / 2;
+	}
+	if (config.widescreen_16_9) {
+		rmode->viWidth = 720;
+		rmode->viXOrigin = 0;
 	}
 
 	config.width = rmode->fbWidth;
@@ -779,6 +780,24 @@ void GXRendererWii::set_quality_preset(QualityPreset p_preset) {
 	if (initialized) {
 		_setup_gx_fog();
 	}
+}
+
+void GXRendererWii::set_widescreen(bool p_enabled) {
+	config.widescreen_16_9 = p_enabled;
+#ifdef WII_ENABLED
+	if (initialized && rmode) {
+		if (p_enabled) {
+			rmode->viWidth = 720;
+			rmode->viXOrigin = 0;
+		} else {
+			rmode->viWidth = 640;
+			u16 max_w = ((rmode->viTVMode >> 2) == VI_PAL) ? VI_MAX_WIDTH_PAL : VI_MAX_WIDTH_NTSC;
+			rmode->viXOrigin = (max_w - rmode->viWidth) / 2;
+		}
+		VIDEO_Configure(rmode);
+		VIDEO_Flush();
+	}
+#endif
 }
 
 void GXRendererWii::set_clear_color(const Color &p_color) {
