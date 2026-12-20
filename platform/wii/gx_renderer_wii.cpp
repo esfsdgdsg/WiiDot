@@ -238,6 +238,11 @@ static inline void _wii_free_tex_buf(void *p_buf) {
 		free(p_buf);
 	}
 }
+
+static volatile u32 g_vi_retrace_count = 0;
+static void _wii_vi_retrace_cb(u32 p_count) {
+	g_vi_retrace_count = p_count;
+}
 #endif
 
 bool GXRendererWii::initialize(const Config &p_config) {
@@ -253,6 +258,14 @@ bool GXRendererWii::initialize(const Config &p_config) {
 	rmode = VIDEO_GetPreferredMode(nullptr);
 	if (rmode == nullptr) {
 		return false;
+	}
+
+	// fill 16:9 widescreen properly on real wii
+	if (CONF_GetAspectRatio() == CONF_ASPECT_16_9) {
+		config.widescreen_16_9 = true;
+		rmode->viWidth = 678;
+		u16 max_w = ((rmode->viTVMode >> 2) == VI_PAL) ? VI_MAX_WIDTH_PAL : VI_MAX_WIDTH_NTSC;
+		rmode->viXOrigin = (max_w - rmode->viWidth) / 2;
 	}
 
 	config.width = rmode->fbWidth;
@@ -284,6 +297,7 @@ bool GXRendererWii::initialize(const Config &p_config) {
 	SYS_Report("[WII-GPU-POOL] tex_mem1=%.2fMB mesh_mem2=%.2fMB\n",
 			(double)g_tex_pool.capacity / 1048576.0, (double)g_mesh_pool.capacity / 1048576.0);
 	VIDEO_Configure(rmode);
+	VIDEO_SetPostRetraceCallback(_wii_vi_retrace_cb);
 	VIDEO_SetNextFramebuffer(xfb[active_fb]);
 	VIDEO_SetBlack(FALSE);
 	VIDEO_Flush();
@@ -294,6 +308,7 @@ bool GXRendererWii::initialize(const Config &p_config) {
 
 	gp_fifo = memalign(WII_DMA_ALIGN, WII_DEFAULT_FIFO_SIZE);
 	memset(gp_fifo, 0, WII_DEFAULT_FIFO_SIZE);
+	DCFlushRange(gp_fifo, WII_DEFAULT_FIFO_SIZE);
 	GX_Init(gp_fifo, WII_DEFAULT_FIFO_SIZE);
 
 	GXColor bg = {
@@ -310,8 +325,9 @@ bool GXRendererWii::initialize(const Config &p_config) {
 	GX_SetScissor(0, 0, rmode->fbWidth, rmode->efbHeight);
 	GX_SetDispCopySrc(0, 0, rmode->fbWidth, rmode->efbHeight);
 	GX_SetDispCopyDst(rmode->fbWidth, xfb_height);
-	// skip vertical deflicker blur on 480p
-	GX_SetCopyFilter(rmode->aa, rmode->sample_pattern, GX_FALSE, rmode->vfilter);
+	// enable deflicker on 480i, skip on 480p
+	u8 use_vf = (rmode->viTVMode & VI_NON_INTERLACE) ? GX_FALSE : GX_TRUE;
+	GX_SetCopyFilter(rmode->aa, rmode->sample_pattern, use_vf, rmode->vfilter);
 	GX_SetFieldMode(rmode->field_rendering, ((rmode->viHeight == 2 * rmode->xfbHeight) ? GX_ENABLE : GX_DISABLE));
 
 	// 24-bit color + Z in EFB
@@ -811,18 +827,24 @@ g_trash_flip ^= 1;
 
 void GXRendererWii::end_frame() {
 #ifdef WII_ENABLED
+	static u32 last_retrace = 0;
 	active_fb ^= 1;
 	GX_SetColorUpdate(GX_TRUE);
 	GX_SetZCompLoc(GX_TRUE);
 	GX_SetAlphaCompare(GX_ALWAYS, 0, GX_AOP_AND, GX_ALWAYS, 0);
 	GX_SetZMode(GX_TRUE, GX_LEQUAL, GX_TRUE);
 	GX_CopyDisp(xfb[active_fb], GX_TRUE);
-	// wait for copy before flipping xfb so old frames never flash
+	// wait for copy before flipping xfb, only wait vsync if retrace didnt already tick
 	GX_DrawDone();
 	g_gpu_frame_pending = false;
 	VIDEO_SetNextFramebuffer(xfb[active_fb]);
 	VIDEO_Flush();
-	VIDEO_WaitVSync();
+	u32 cur_retrace = g_vi_retrace_count;
+	if (cur_retrace == last_retrace) {
+		VIDEO_WaitVSync();
+		cur_retrace = g_vi_retrace_count;
+	}
+	last_retrace = cur_retrace;
 #endif
 }
 
@@ -1763,7 +1785,8 @@ void GXRendererWii::begin_2d() {
 		GX_SetScissor((u32)vp_x, 0, (u32)vp_w, (u32)rmode->efbHeight);
 		guOrtho(projection_2d, 0.0f, (f32)logical_2d_h, 0.0f, (f32)logical_2d_w, -1.0f, 1.0f);
 	} else {
-		// Use 854x480 logical 2D space in 16:9 anamorphic mode so UI/text have 1:1 square pixels on widescreen displays.
+		GX_SetViewport(0.0f, 0.0f, (f32)rmode->fbWidth, (f32)rmode->efbHeight, 0.0f, 1.0f);
+		GX_SetScissor(0, 0, (u32)rmode->fbWidth, (u32)rmode->efbHeight);
 		f32 ortho_w = config.widescreen_16_9 ? 854.0f : 640.0f;
 		guOrtho(projection_2d, 0.0f, 480.0f, 0.0f, ortho_w, -1.0f, 1.0f);
 	}
@@ -1771,19 +1794,28 @@ void GXRendererWii::begin_2d() {
 	Mtx ident;
 	guMtxIdentity(ident);
 	GX_LoadPosMtxImm(ident, GX_PNMTX0);
+	GX_SetCurrentMtx(GX_PNMTX0);
 	GX_SetNumChans(1);
 	GX_SetChanCtrl(GX_COLOR0A0, GX_DISABLE, GX_SRC_REG, GX_SRC_VTX, GX_LIGHTNULL, GX_DF_NONE, GX_AF_NONE);
 	GX_SetNumTexGens(1);
 	GX_SetTexCoordGen(GX_TEXCOORD0, GX_TG_MTX2x4, GX_TG_TEX0, GX_IDENTITY);
 	GX_SetNumIndStages(0);
+	GX_SetTevDirect(GX_TEVSTAGE0);
+	GX_SetTevSwapMode(GX_TEVSTAGE0, GX_TEV_SWAP0, GX_TEV_SWAP0);
 	GX_SetNumTevStages(1);
+	GX_SetTevOrder(GX_TEVSTAGE0, GX_TEXCOORDNULL, GX_TEXMAP_NULL, GX_COLOR0A0);
+	GX_SetTevOp(GX_TEVSTAGE0, GX_PASSCLR);
 	GX_SetColorUpdate(GX_TRUE);
+	GX_SetAlphaUpdate(GX_TRUE);
 	GX_SetZCompLoc(GX_TRUE);
 	GX_SetAlphaCompare(GX_ALWAYS, 0, GX_AOP_AND, GX_ALWAYS, 0);
 	GX_SetZMode(GX_FALSE, GX_ALWAYS, GX_FALSE);
-GX_SetCullMode(GX_CULL_NONE); g_last_cull_mode = GX_CULL_NONE;
-GX_SetBlendMode(GX_BM_BLEND, GX_BL_SRCALPHA, GX_BL_INVSRCALPHA, GX_LO_CLEAR);
-GXColor zero = { 0,0,0,0 }; GX_SetFog(GX_FOG_NONE, 0.f, 1.f, 0.1f, 100.f, zero); g_last_fog_disabled = 1; g_idx_state_valid = false; g_arr_pos = g_arr_nrm = g_arr_uv = nullptr; g_last_mat_rgba = 0xFFFFFFFFu; _set_vtx_layout(2);
+	GX_SetCullMode(GX_CULL_NONE); g_last_cull_mode = GX_CULL_NONE;
+	GX_SetBlendMode(GX_BM_BLEND, GX_BL_SRCALPHA, GX_BL_INVSRCALPHA, GX_LO_CLEAR);
+	GXColor zero = { 0,0,0,0 }; GX_SetFog(GX_FOG_NONE, 0.f, 1.f, 0.1f, 100.f, zero); g_last_fog_disabled = 1; g_idx_state_valid = false; g_arr_pos = g_arr_nrm = g_arr_uv = nullptr; g_last_mat_rgba = 0xFFFFFFFFu;
+	GX_InvVtxCache();
+	g_vtx_layout = -1;
+	_set_vtx_layout(2);
 #endif
 }
 static void _fill_rounded_ring(const Rect2 &p_r, float p_rad, Vector2 *p_out) {
@@ -1793,7 +1825,7 @@ int k = 0; for (int c=0;c<4;c++) for (int s=0;s<=5;s++) { float a = sa[c] + ((fl
 }
 void GXRendererWii::draw_rect_2d(const Rect2 &p_rect, const Color &p_color) { _bind_texture(0); draw_quad_2d(p_rect, Rect2(0,0,1,1), p_color); }
 void GXRendererWii::draw_rect_outline_2d(const Rect2 &p_r, const Color &p_c, float p_w) {
-if (!config.enable_2d) return;
+if (!config.enable_2d || !Math::is_finite(p_r.position.x) || !Math::is_finite(p_r.position.y) || !Math::is_finite(p_r.size.x) || !Math::is_finite(p_r.size.y) || p_r.size.x <= 0.f || p_r.size.y <= 0.f) return;
 #ifdef WII_ENABLED
 float w=MAX(1.f,p_w), x0=p_r.position.x, y0=p_r.position.y, x1=x0+p_r.size.x, y1=y0+p_r.size.y;
 u8 r=(u8)(CLAMP(p_c.r,0.f,1.f)*255.f), g=(u8)(CLAMP(p_c.g,0.f,1.f)*255.f), b=(u8)(CLAMP(p_c.b,0.f,1.f)*255.f), a=(u8)(CLAMP(p_c.a,0.f,1.f)*255.f);
@@ -1803,6 +1835,7 @@ q(x0,y0,x1,y0+w); q(x0,y1-w,x1,y1); q(x0,y0,x0+w,y1); q(x1-w,y0,x1,y1); GX_End()
 #endif
 }
 void GXRendererWii::draw_rounded_rect_2d(const Rect2 &p_r, const Color &p_c, float p_rad) {
+if (!Math::is_finite(p_r.position.x) || !Math::is_finite(p_r.position.y) || !Math::is_finite(p_r.size.x) || !Math::is_finite(p_r.size.y) || p_r.size.x <= 0.f || p_r.size.y <= 0.f) return;
 if (p_rad <= 1.f) { draw_rect_2d(p_r, p_c); return; } if (!config.enable_2d) return;
 #ifdef WII_ENABLED
 Vector2 ring[24]; _fill_rounded_ring(p_r, p_rad, ring); Vector2 ctr = p_r.position + p_r.size * 0.5f;
@@ -1812,6 +1845,7 @@ for (int i=0;i<24;i++){ int j=(i+1)%24; GX_Position2f32(ctr.x,ctr.y); GX_Color4u
 #endif
 }
 void GXRendererWii::draw_rounded_rect_outline_2d(const Rect2 &p_r, const Color &p_c, float p_w, float p_rad) {
+if (!Math::is_finite(p_r.position.x) || !Math::is_finite(p_r.position.y) || !Math::is_finite(p_r.size.x) || !Math::is_finite(p_r.size.y) || p_r.size.x <= 0.f || p_r.size.y <= 0.f) return;
 if (p_rad <= 1.f) { draw_rect_outline_2d(p_r, p_c, p_w); return; } if (!config.enable_2d) return;
 #ifdef WII_ENABLED
 float w=MAX(1.f,p_w); Vector2 out[24], inn[24]; _fill_rounded_ring(p_r, p_rad, out);
@@ -1841,6 +1875,8 @@ GX_Position2f32(p2.x,p2.y); GX_Color4u8(r,g,b,a); GX_TexCoord2f32(u1,v1); GX_Pos
 }
 void GXRendererWii::draw_quad_2d(const Rect2 &p_r, const Rect2 &p_uv, const Color &p_m) {
 if (!config.enable_2d) return;
+if (!Math::is_finite(p_r.position.x) || !Math::is_finite(p_r.position.y) || !Math::is_finite(p_r.size.x) || !Math::is_finite(p_r.size.y)) return;
+if (p_r.size.x <= 0.f || p_r.size.y <= 0.f) return;
 #ifdef WII_ENABLED
 _set_vtx_layout(2); u8 r=(u8)(CLAMP(p_m.r,0.f,1.f)*255.f), g=(u8)(CLAMP(p_m.g,0.f,1.f)*255.f), b=(u8)(CLAMP(p_m.b,0.f,1.f)*255.f), a=(u8)(CLAMP(p_m.a,0.f,1.f)*255.f);
 f32 x0=p_r.position.x, y0=p_r.position.y, x1=x0+p_r.size.x, y1=y0+p_r.size.y, u0=p_uv.position.x, v0=p_uv.position.y, u1=u0+p_uv.size.x, v1=v0+p_uv.size.y;
@@ -1851,7 +1887,7 @@ GX_Position2f32(x1,y1); GX_Color4u8(r,g,b,a); GX_TexCoord2f32(u1,v1); GX_Positio
 }
 
 void GXRendererWii::draw_text_2d(const Vector2 &p_pos, const String &p_text, float p_scale, const Color &p_color) {
-	if (!config.enable_2d || p_text.is_empty()) {
+	if (!config.enable_2d || p_text.is_empty() || !Math::is_finite(p_pos.x) || !Math::is_finite(p_pos.y)) {
 		return;
 	}
 	static const uint8_t font5x7[64][5] = {
