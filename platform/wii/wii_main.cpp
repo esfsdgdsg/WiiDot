@@ -49,6 +49,7 @@
 #include <wiiuse/wpad.h>
 
 extern "C" void __exception_setreload(int t);
+extern "C" void godot_wii_set_mem1_fifo(void *p_ptr);
 
 static void _xfb_fill_rect(u32 *p_xfb, int p_stride_u32, int p_x, int p_y, int p_w, int p_h, u32 p_ycbcr) {
 	int x0 = p_x & ~1;
@@ -363,6 +364,17 @@ int main(int argc, char *argv[]) {
 	__exception_setreload(5);
 	SYS_Report("[GODOT-WII] main() entered A1=%p..%p A2=%p..%p\n",
 			SYS_GetArena1Lo(), SYS_GetArena1Hi(), SYS_GetArena2Lo(), SYS_GetArena2Hi());
+	// reserve GX FIFO in MEM1 before heap fills it (real Wii PI FIFO needs MEM1)
+	{
+		uintptr_t a1hi = (uintptr_t)SYS_GetArena1Hi() & ~(uintptr_t)31u;
+		uintptr_t a1lo = ((uintptr_t)SYS_GetArena1Lo() + 31u) & ~(uintptr_t)31u;
+		if (a1hi > a1lo + WII_DEFAULT_FIFO_SIZE + 512u * 1024u) {
+			uintptr_t fifo_addr = (a1hi - WII_DEFAULT_FIFO_SIZE) & ~(uintptr_t)31u;
+			SYS_SetArena1Hi((void *)fifo_addr);
+			godot_wii_set_mem1_fifo((void *)fifo_addr);
+			SYS_Report("[GODOT-WII] Reserved MEM1 GX FIFO at %p\n", (void *)fifo_addr);
+		}
+	}
 #endif
 	OS_Wii os;
 

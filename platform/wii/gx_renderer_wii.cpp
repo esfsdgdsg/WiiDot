@@ -243,6 +243,11 @@ static volatile u32 g_vi_retrace_count = 0;
 static void _wii_vi_retrace_cb(u32 p_count) {
 	g_vi_retrace_count = p_count;
 }
+static void *g_reserved_mem1_fifo = nullptr;
+static bool g_fifo_is_mem1 = false;
+extern "C" void godot_wii_set_mem1_fifo(void *p_ptr) {
+	g_reserved_mem1_fifo = p_ptr;
+}
 #endif
 
 bool GXRendererWii::initialize(const Config &p_config) {
@@ -307,7 +312,13 @@ bool GXRendererWii::initialize(const Config &p_config) {
 		VIDEO_WaitVSync();
 	}
 
-	gp_fifo = memalign(WII_DMA_ALIGN, WII_DEFAULT_FIFO_SIZE);
+	if (g_reserved_mem1_fifo) {
+		gp_fifo = g_reserved_mem1_fifo;
+		g_fifo_is_mem1 = true;
+	} else {
+		gp_fifo = memalign(WII_DMA_ALIGN, WII_DEFAULT_FIFO_SIZE);
+		g_fifo_is_mem1 = false;
+	}
 	memset(gp_fifo, 0, WII_DEFAULT_FIFO_SIZE);
 	// evict fifo from L1 cache before GX_Init so write-gather pipe never corrupts it
 	DCFlushRange(gp_fifo, WII_DEFAULT_FIFO_SIZE);
@@ -767,7 +778,9 @@ if (shadow_tex_buf) { free(shadow_tex_buf); shadow_tex_buf = nullptr; }
 	if (shadow_ramp_buf) { free(shadow_ramp_buf); shadow_ramp_buf = nullptr; }
 	if (normal_light_buf) { free(normal_light_buf); normal_light_buf = nullptr; }
 	if (gp_fifo) {
-		free(gp_fifo);
+		if (!g_fifo_is_mem1) {
+			free(gp_fifo);
+		}
 		gp_fifo = nullptr;
 	}
 #endif
@@ -1806,7 +1819,10 @@ void GXRendererWii::begin_2d() {
 		GX_SetScissor((u32)vp_x, 0, (u32)vp_w, (u32)rmode->efbHeight);
 		guOrtho(projection_2d, 0.0f, (f32)logical_2d_h, 0.0f, (f32)logical_2d_w, -1.0f, 1.0f);
 	} else {
-		GX_SetViewport(0.0f, 0.0f, (f32)rmode->fbWidth, (f32)rmode->efbHeight, 0.0f, 1.0f);
+		// keep 2d ui inside tv overscan safe zone while 3d stays full edge-to-edge
+		f32 pad_x = 16.0f;
+		f32 pad_y = 14.0f;
+		GX_SetViewport(pad_x, pad_y, (f32)rmode->fbWidth - pad_x * 2.0f, (f32)rmode->efbHeight - pad_y * 2.0f, 0.0f, 1.0f);
 		GX_SetScissor(0, 0, (u32)rmode->fbWidth, (u32)rmode->efbHeight);
 		f32 ortho_w = config.widescreen_16_9 ? 854.0f : 640.0f;
 		guOrtho(projection_2d, 0.0f, 480.0f, 0.0f, ortho_w, -1.0f, 1.0f);
