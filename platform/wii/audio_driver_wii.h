@@ -36,10 +36,8 @@ class AudioDriverWii : public AudioDriver {
 	bool active = false;
 	int mix_rate = 48000;
 	SpeakerMode speaker_mode = SPEAKER_MODE_STEREO;
-	int buffer_frames = 1024;
+	int buffer_frames = 512;
 	int32_t *mix_buffer = nullptr;
-	int16_t *pcm_buffers[3] = { nullptr, nullptr, nullptr };
-	int active_pcm = 0;
 
 public:
 	virtual const char *get_name() const override { return "WiiASND"; }

@@ -36,9 +36,45 @@
 #include <malloc.h>
 
 #ifdef WII_ENABLED
-#include <asndlib.h>
 #include <gccore.h>
-static void _wii_asnd_cb(s32) {}
+
+static constexpr uint32_t WII_RING_FRAMES = 8192;
+static constexpr uint32_t WII_RING_MASK = WII_RING_FRAMES - 1;
+static constexpr uint32_t WII_DMA_FRAMES = 1024;
+static constexpr uint32_t WII_DMA_BYTES = WII_DMA_FRAMES * 2 * sizeof(int16_t);
+
+static int16_t *g_dma_buf[2] = { nullptr, nullptr };
+static int16_t *g_ring_buf = nullptr;
+static volatile uint32_t g_ring_rd = 0;
+static volatile uint32_t g_ring_wr = 0;
+static int g_dma_idx = 0;
+
+// direct hardware AI DMA callback (no ASND ucode, zero ticking)
+static void _wii_ai_dma_cb() {
+	if (!g_dma_buf[0] || !g_dma_buf[1] || !g_ring_buf) {
+		return;
+	}
+	g_dma_idx ^= 1;
+	int16_t *dst = g_dma_buf[g_dma_idx];
+	uint32_t rd = g_ring_rd;
+	uint32_t wr = g_ring_wr;
+	uint32_t avail = wr - rd;
+	uint32_t take = (avail < WII_DMA_FRAMES) ? avail : WII_DMA_FRAMES;
+
+	for (uint32_t i = 0; i < take; i++) {
+		uint32_t si = ((rd + i) & WII_RING_MASK) * 2;
+		dst[i * 2] = g_ring_buf[si];
+		dst[i * 2 + 1] = g_ring_buf[si + 1];
+	}
+	if (take < WII_DMA_FRAMES) {
+		memset(dst + take * 2, 0, (WII_DMA_FRAMES - take) * 2 * sizeof(int16_t));
+	}
+	__asm__ volatile("" ::: "memory");
+	g_ring_rd = rd + take;
+
+	DCFlushRange(dst, WII_DMA_BYTES);
+	AUDIO_InitDMA((u32)dst, WII_DMA_BYTES);
+}
 #endif
 
 AudioDriverWii::~AudioDriverWii() {
@@ -51,18 +87,28 @@ Error AudioDriverWii::init() {
 #endif
 	mix_rate = 48000;
 	speaker_mode = SPEAKER_MODE_STEREO;
-	buffer_frames = 1024;
+	buffer_frames = 512;
 
 	mix_buffer = memnew_arr(int32_t, buffer_frames * 2);
-	for (int i = 0; i < 3; i++) {
-		pcm_buffers[i] = (int16_t *)memalign(WII_DMA_ALIGN, buffer_frames * 2 * sizeof(int16_t));
-		memset(pcm_buffers[i], 0, buffer_frames * 2 * sizeof(int16_t));
-	}
 
 #ifdef WII_ENABLED
-	ASND_Init();
-	ASND_Pause(0);
-	SYS_Report("[GODOT-WII] AudioDriverWii::init() OK\n");
+	g_ring_rd = 0;
+	g_ring_wr = 0;
+	g_dma_idx = 0;
+	g_ring_buf = (int16_t *)memalign(WII_DMA_ALIGN, WII_RING_FRAMES * 2 * sizeof(int16_t));
+	memset(g_ring_buf, 0, WII_RING_FRAMES * 2 * sizeof(int16_t));
+	for (int i = 0; i < 2; i++) {
+		g_dma_buf[i] = (int16_t *)memalign(WII_DMA_ALIGN, WII_DMA_BYTES);
+		memset(g_dma_buf[i], 0, WII_DMA_BYTES);
+		DCFlushRange(g_dma_buf[i], WII_DMA_BYTES);
+	}
+
+	AUDIO_Init(nullptr);
+	AUDIO_SetDSPSampleRate(AI_SAMPLERATE_48KHZ);
+	AUDIO_RegisterDMACallback(_wii_ai_dma_cb);
+	AUDIO_InitDMA((u32)g_dma_buf[0], WII_DMA_BYTES);
+	AUDIO_StartDMA();
+	SYS_Report("[GODOT-WII] AudioDriverWii::init() OK (AI DMA 48kHz)\n");
 #endif
 
 	active = true;
@@ -79,44 +125,30 @@ void AudioDriverWii::poll_audio() {
 	}
 
 #ifdef WII_ENABLED
-	// dont overwrite buffer while asnd is still using both slots
-	int st = ASND_StatusVoice(0);
-	if (st == SND_WORKING) {
+	if (!g_ring_buf) {
 		return;
 	}
-#endif
-
+	// keep ~53ms buffered so frame dips never underrun
+	int chunks = 0;
+	while ((g_ring_wr - g_ring_rd) < 2560u && (WII_RING_FRAMES - (g_ring_wr - g_ring_rd)) >= (uint32_t)buffer_frames && chunks < 4) {
+		audio_server_process(buffer_frames, mix_buffer);
+		uint32_t wr = g_ring_wr;
+		for (int i = 0; i < buffer_frames; i++) {
+			int32_t l = mix_buffer[i * 2] >> 16;
+			int32_t r = mix_buffer[i * 2 + 1] >> 16;
+			if (l > 32767) l = 32767; else if (l < -32768) l = -32768;
+			if (r > 32767) r = 32767; else if (r < -32768) r = -32768;
+			uint32_t di = ((wr + (uint32_t)i) & WII_RING_MASK) * 2;
+			g_ring_buf[di] = (int16_t)l;
+			g_ring_buf[di + 1] = (int16_t)r;
+		}
+		__asm__ volatile("" ::: "memory");
+		g_ring_wr = wr + (uint32_t)buffer_frames;
+		chunks++;
+	}
+#else
 	audio_server_process(buffer_frames, mix_buffer);
-
-	int16_t *dst = pcm_buffers[active_pcm];
-	bool has_audio = false;
-	for (int i = 0; i < buffer_frames * 2; i++) {
-		int32_t sample = mix_buffer[i] >> 16;
-		if (sample > 32767) {
-			sample = 32767;
-		} else if (sample < -32768) {
-			sample = -32768;
-		}
-		if (sample != 0) {
-			has_audio = true;
-		}
-		dst[i] = (int16_t)sample;
-	}
-
-#ifdef WII_ENABLED
-	if (st == SND_UNUSED && !has_audio) {
-		return;
-	}
-	DCFlushRange(dst, buffer_frames * 2 * sizeof(int16_t));
-	if (st == SND_UNUSED) {
-		// non-null callback keeps voice in SND_WAITING for gapless streaming
-		ASND_SetVoice(0, VOICE_STEREO_16BIT, mix_rate, 0, dst, buffer_frames * 2 * sizeof(int16_t), 255, 255, _wii_asnd_cb);
-	} else {
-		ASND_AddVoice(0, dst, buffer_frames * 2 * sizeof(int16_t));
-	}
 #endif
-
-	active_pcm = (active_pcm + 1) % 3;
 }
 
 void AudioDriverWii::finish() {
@@ -125,16 +157,21 @@ void AudioDriverWii::finish() {
 	}
 	active = false;
 #ifdef WII_ENABLED
-	ASND_End();
+	AUDIO_StopDMA();
+	AUDIO_RegisterDMACallback(nullptr);
+	for (int i = 0; i < 2; i++) {
+		if (g_dma_buf[i]) {
+			free(g_dma_buf[i]);
+			g_dma_buf[i] = nullptr;
+		}
+	}
+	if (g_ring_buf) {
+		free(g_ring_buf);
+		g_ring_buf = nullptr;
+	}
 #endif
 	if (mix_buffer) {
 		memdelete_arr(mix_buffer);
 		mix_buffer = nullptr;
-	}
-	for (int i = 0; i < 3; i++) {
-		if (pcm_buffers[i]) {
-			free(pcm_buffers[i]);
-			pcm_buffers[i] = nullptr;
-		}
 	}
 }

@@ -1373,16 +1373,29 @@ static void _render_label3d_items(Camera3D *p_cam, GXRendererWii &p_gx) {
 	if (!p_cam || g_label3d_items.is_empty()) {
 		return;
 	}
+	Transform3D inv_cam = p_cam->get_global_transform().affine_inverse();
+	float aspect = p_gx.get_config().widescreen_16_9 ? (16.0f / 9.0f) : (4.0f / 3.0f);
+	float tan_half_y = Math::tan(Math::deg_to_rad(p_cam->get_fov()) * 0.5f);
+	if (p_cam->get_keep_aspect_mode() == Camera3D::KEEP_WIDTH) {
+		tan_half_y /= aspect;
+	}
+	Size2 vp_sz = p_cam->get_viewport() ? p_cam->get_viewport()->get_visible_rect().size : Size2(640, 480);
 	for (int i = 0; i < g_label3d_items.size(); i++) {
 		const Label3DItem &l = g_label3d_items[i];
-		if (p_cam->is_position_behind(l.pos)) {
+		Vector3 local = inv_cam.xform(l.pos);
+		if (local.z >= -0.05f) {
 			continue;
 		}
-		float dist = MAX(1.0f, p_cam->get_global_transform().origin.distance_to(l.pos));
+		float dist = -local.z;
 		if (dist > 45.0f) {
 			continue;
 		}
-		Vector2 sp = p_cam->unproject_position(l.pos);
+		float ndc_x = local.x / (dist * tan_half_y * aspect);
+		float ndc_y = local.y / (dist * tan_half_y);
+		if (Math::abs(ndc_x) > 1.2f || Math::abs(ndc_y) > 1.2f) {
+			continue;
+		}
+		Vector2 sp((ndc_x * 0.5f + 0.5f) * vp_sz.x, (0.5f - ndc_y * 0.5f) * vp_sz.y);
 		int px_size = CLAMP((int)((float)l.font_size * 5.0f / dist), 10, 26);
 		float tw = _measure_real_font_width(l.font, px_size, l.text);
 		_draw_real_font_text(p_gx, l.font, px_size, Vector2(sp.x - tw * 0.5f, sp.y - (float)px_size * 0.5f), l.text, l.color);
