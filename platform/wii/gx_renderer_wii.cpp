@@ -339,14 +339,15 @@ bool GXRendererWii::initialize(const Config &p_config) {
 	GX_SetScissor(0, 0, rmode->fbWidth, rmode->efbHeight);
 	GX_SetDispCopySrc(0, 0, rmode->fbWidth, rmode->efbHeight);
 	GX_SetDispCopyDst(rmode->fbWidth, xfb_height);
-	// enable deflicker on 480i, skip on 480p
-	u8 use_vf = (rmode->viTVMode & VI_NON_INTERLACE) ? GX_FALSE : GX_TRUE;
-	GX_SetCopyFilter(rmode->aa, rmode->sample_pattern, use_vf, rmode->vfilter);
+	// 480i uses full deflicker vfilter, 480p uses crisp 3-tap AA filter
+	static u8 vf_480p[7] = { 0, 0, 10, 44, 10, 0, 0 };
+	bool is_prog = (rmode->viTVMode & VI_NON_INTERLACE) != 0;
+	GX_SetCopyFilter(rmode->aa, rmode->sample_pattern, GX_TRUE, is_prog ? vf_480p : rmode->vfilter);
 	GX_SetFieldMode(rmode->field_rendering, ((rmode->viHeight == 2 * rmode->xfbHeight) ? GX_ENABLE : GX_DISABLE));
 
-	// 24-bit color + Z in EFB
+	// 24-bit color + Z in EFB with hardware dither
 	GX_SetPixelFmt(GX_PF_RGB8_Z24, GX_ZC_LINEAR);
-	GX_SetDither(GX_FALSE);
+	GX_SetDither(GX_TRUE);
 	GX_SetCullMode(GX_CULL_BACK);
 	GX_SetZCompLoc(GX_TRUE);
 	GX_SetAlphaCompare(GX_ALWAYS, 0, GX_AOP_AND, GX_ALWAYS, 0);
@@ -617,7 +618,7 @@ DCFlushRange(dst, bsz);
 u8 wrap = is_font ? GX_CLAMP : GX_REPEAT, fmt = is_font ? GX_TF_IA8 : (is_op ? GX_TF_RGB565 : (use_5a3 ? GX_TF_RGB5A3 : GX_TF_RGBA8));
 GX_InitTexObj(&e.tex_obj, dst, (u16)w, (u16)h, fmt, wrap, wrap, GX_FALSE);
 GX_InitTexObjFilterMode(&e.tex_obj, (!is_font && config.nearest_filtering) ? GX_NEAR : GX_LINEAR, (!is_font && config.nearest_filtering) ? GX_NEAR : GX_LINEAR);
-GX_InitTexObjMaxAniso(&e.tex_obj, GX_ANISO_1);
+GX_InitTexObjMaxAniso(&e.tex_obj, is_font ? GX_ANISO_1 : GX_ANISO_4);
 GX_InitTexObj(&e.tex_obj_near, dst, (u16)w, (u16)h, fmt, wrap, wrap, GX_FALSE);
 GX_InitTexObjFilterMode(&e.tex_obj_near, GX_NEAR, GX_NEAR);
 GX_InitTexObjMaxAniso(&e.tex_obj_near, GX_ANISO_1);
