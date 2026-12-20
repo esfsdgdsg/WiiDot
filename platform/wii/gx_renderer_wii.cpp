@@ -48,7 +48,7 @@ GXRendererWii::~GXRendererWii() {
 void GXRendererWii::_apply_quality_preset() {
 	switch (config.preset) {
 		case QUALITY_PERFORMANCE:
-			config.max_texture_size = 128;
+			config.max_texture_size = 256;
 			config.enable_dither = false;
 			config.nearest_filtering = false;
 			break;
@@ -308,7 +308,9 @@ bool GXRendererWii::initialize(const Config &p_config) {
 
 	gp_fifo = memalign(WII_DMA_ALIGN, WII_DEFAULT_FIFO_SIZE);
 	memset(gp_fifo, 0, WII_DEFAULT_FIFO_SIZE);
+	// evict fifo from L1 cache before GX_Init so write-gather pipe never corrupts it
 	DCFlushRange(gp_fifo, WII_DEFAULT_FIFO_SIZE);
+	DCInvalidateRange(gp_fifo, WII_DEFAULT_FIFO_SIZE);
 	GX_Init(gp_fifo, WII_DEFAULT_FIFO_SIZE);
 
 	GXColor bg = {
@@ -523,7 +525,7 @@ tgt = crit_m ? 16 : (low_m ? 32 : max_entries);
 }
 bool was_cmp = p_image->is_compressed(), needs_mod = was_cmp || p_image->get_format() != Image::FORMAT_RGBA8;
 int bmax = config.max_texture_size > 0 ? config.max_texture_size : 256;
-int max_dim = is_font ? 256 : (crit_m ? MIN(bmax, 64) : (low_m ? MIN(bmax, 128) : bmax));
+int max_dim = is_font ? 256 : (crit_m ? MIN(bmax, 128) : bmax);
 int ow = p_image->get_width(), oh = p_image->get_height();
 if (ow > max_dim || oh > max_dim || (ow & 3) || (oh & 3)) needs_mod = true;
 #ifdef WII_ENABLED
