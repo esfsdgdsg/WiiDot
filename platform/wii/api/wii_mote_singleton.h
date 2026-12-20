@@ -127,6 +127,7 @@ public:
 	bool is_button_pressed(int p_channel, int p_button) const;
 	bool is_button_just_pressed(int p_channel, int p_button) const;
 	bool is_button_just_released(int p_channel, int p_button) const;
+	Vector2 get_dpad_vector(int p_channel = 0, bool p_sideways = false) const;
 
 	// IR Pointer (Sensor Bar)
 	bool is_ir_valid(int p_channel = 0) const;
@@ -149,6 +150,7 @@ public:
 	bool is_motion_plus_connected(int p_channel = 0) const;
 
 	// Extensions (Nunchuk & Classic Controller)
+	bool is_nunchuk_connected(int p_channel = 0) const;
 	Vector2 get_nunchuk_stick(int p_channel = 0) const;
 	Vector3 get_nunchuk_acceleration(int p_channel = 0) const;
 	Vector3 get_nunchuk_orientation(int p_channel = 0) const;
@@ -160,23 +162,29 @@ public:
 	Vector2 get_classic_left_stick(int p_channel = 0) const;
 	Vector2 get_classic_right_stick(int p_channel = 0) const;
 	Vector2 get_classic_triggers(int p_channel = 0) const;
+	void set_stick_deadzone(float p_deadzone);
+	float get_stick_deadzone() const;
 
 	// GameCube Controller (Ports 0..3)
 	bool is_gc_connected(int p_port = 0) const;
 	bool is_gc_button_pressed(int p_port, int p_button) const;
 	bool is_gc_button_just_pressed(int p_port, int p_button) const;
+	bool is_gc_button_just_released(int p_port, int p_button) const;
 	Vector2 get_gc_stick(int p_port = 0) const;
 	Vector2 get_gc_c_stick(int p_port = 0) const;
 	Vector2 get_gc_triggers(int p_port = 0) const;
 	void set_gc_rumble(int p_port, bool p_enabled);
+	void gc_rumble_pulse(int p_port, int p_duration_ms);
 
-	// Feedback (Rumble, LEDs, Wiimote Speaker)
+	// Feedback (Rumble, LEDs, Wiimote Speaker, Disc Slot LED)
 	void set_rumble(int p_channel, bool p_enabled);
 	void rumble_pulse(int p_channel, int p_duration_ms);
+	void stop_all_rumble();
 	void set_leds(int p_channel, int p_mask);
 	void set_speaker_enabled(int p_channel, bool p_enabled);
 	void play_speaker_beep(int p_channel, int p_frequency_hz = 880, int p_duration_ms = 120);
 	void play_speaker_pcm(int p_channel, const PackedByteArray &p_pcm);
+	void set_disc_slot_led(bool p_enabled);
 
 	// Custom IR Pointer Icon, Smoothing & Style
 	void set_ir_cursor_visible(bool p_visible);
@@ -197,15 +205,29 @@ public:
 	void set_wii_fog(bool p_enabled, float p_start, float p_end, const Color &p_color);
 	void set_widescreen(bool p_enabled);
 	bool is_widescreen() const;
+	void set_2d_overscan_padding(int p_pad_x, int p_pad_y);
+	Vector2i get_2d_overscan_padding() const;
 	bool is_progressive_480p() const;
 	String get_tv_region() const;
 	void set_clear_color(const Color &p_color);
 	void set_ambient_light(const Color &p_color);
 	void set_debug_overlay_visible(bool p_visible);
 	bool is_debug_overlay_visible() const;
+	void flush_gpu_caches();
 	int64_t get_free_mem1_bytes() const;
 	int64_t get_free_mem2_bytes() const;
 	bool is_sd_mounted() const;
+	bool is_usb_mounted() const;
+	bool save_data(const String &p_filename, const PackedByteArray &p_data);
+	PackedByteArray load_data(const String &p_filename) const;
+	bool has_save_data(const String &p_filename) const;
+	bool delete_save_data(const String &p_filename);
+	String get_system_language() const;
+	int get_sensor_bar_position() const;
+	int get_sound_mode() const;
+	String get_nickname() const;
+	bool is_dolphin_emulator() const;
+	int64_t get_uptime_ms() const;
 	void return_to_loader();
 	void reboot_to_wii_menu();
 	void power_off();

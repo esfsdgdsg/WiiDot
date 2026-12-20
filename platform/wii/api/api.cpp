@@ -78,6 +78,7 @@ void WiiMote::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("is_button_pressed", "channel", "button"), &WiiMote::is_button_pressed);
 	ClassDB::bind_method(D_METHOD("is_button_just_pressed", "channel", "button"), &WiiMote::is_button_just_pressed);
 	ClassDB::bind_method(D_METHOD("is_button_just_released", "channel", "button"), &WiiMote::is_button_just_released);
+	ClassDB::bind_method(D_METHOD("get_dpad_vector", "channel", "sideways"), &WiiMote::get_dpad_vector, DEFVAL(0), DEFVAL(false));
 
 	// IR Pointer
 	ClassDB::bind_method(D_METHOD("is_ir_valid", "channel"), &WiiMote::is_ir_valid, DEFVAL(0));
@@ -100,6 +101,7 @@ void WiiMote::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("is_motion_plus_connected", "channel"), &WiiMote::is_motion_plus_connected, DEFVAL(0));
 
 	// Extensions
+	ClassDB::bind_method(D_METHOD("is_nunchuk_connected", "channel"), &WiiMote::is_nunchuk_connected, DEFVAL(0));
 	ClassDB::bind_method(D_METHOD("get_nunchuk_stick", "channel"), &WiiMote::get_nunchuk_stick, DEFVAL(0));
 	ClassDB::bind_method(D_METHOD("get_nunchuk_acceleration", "channel"), &WiiMote::get_nunchuk_acceleration, DEFVAL(0));
 	ClassDB::bind_method(D_METHOD("get_nunchuk_orientation", "channel"), &WiiMote::get_nunchuk_orientation, DEFVAL(0));
@@ -111,23 +113,29 @@ void WiiMote::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_classic_left_stick", "channel"), &WiiMote::get_classic_left_stick, DEFVAL(0));
 	ClassDB::bind_method(D_METHOD("get_classic_right_stick", "channel"), &WiiMote::get_classic_right_stick, DEFVAL(0));
 	ClassDB::bind_method(D_METHOD("get_classic_triggers", "channel"), &WiiMote::get_classic_triggers, DEFVAL(0));
+	ClassDB::bind_method(D_METHOD("set_stick_deadzone", "deadzone"), &WiiMote::set_stick_deadzone);
+	ClassDB::bind_method(D_METHOD("get_stick_deadzone"), &WiiMote::get_stick_deadzone);
 
 	// GameCube Controller
 	ClassDB::bind_method(D_METHOD("is_gc_connected", "port"), &WiiMote::is_gc_connected, DEFVAL(0));
 	ClassDB::bind_method(D_METHOD("is_gc_button_pressed", "port", "button"), &WiiMote::is_gc_button_pressed);
 	ClassDB::bind_method(D_METHOD("is_gc_button_just_pressed", "port", "button"), &WiiMote::is_gc_button_just_pressed);
+	ClassDB::bind_method(D_METHOD("is_gc_button_just_released", "port", "button"), &WiiMote::is_gc_button_just_released);
 	ClassDB::bind_method(D_METHOD("get_gc_stick", "port"), &WiiMote::get_gc_stick, DEFVAL(0));
 	ClassDB::bind_method(D_METHOD("get_gc_c_stick", "port"), &WiiMote::get_gc_c_stick, DEFVAL(0));
 	ClassDB::bind_method(D_METHOD("get_gc_triggers", "port"), &WiiMote::get_gc_triggers, DEFVAL(0));
 	ClassDB::bind_method(D_METHOD("set_gc_rumble", "port", "enabled"), &WiiMote::set_gc_rumble);
+	ClassDB::bind_method(D_METHOD("gc_rumble_pulse", "port", "duration_ms"), &WiiMote::gc_rumble_pulse);
 
 	// Feedback
 	ClassDB::bind_method(D_METHOD("set_rumble", "channel", "enabled"), &WiiMote::set_rumble);
 	ClassDB::bind_method(D_METHOD("rumble_pulse", "channel", "duration_ms"), &WiiMote::rumble_pulse);
+	ClassDB::bind_method(D_METHOD("stop_all_rumble"), &WiiMote::stop_all_rumble);
 	ClassDB::bind_method(D_METHOD("set_leds", "channel", "mask"), &WiiMote::set_leds);
 	ClassDB::bind_method(D_METHOD("set_speaker_enabled", "channel", "enabled"), &WiiMote::set_speaker_enabled);
 	ClassDB::bind_method(D_METHOD("play_speaker_beep", "channel", "frequency_hz", "duration_ms"), &WiiMote::play_speaker_beep, DEFVAL(880), DEFVAL(120));
 	ClassDB::bind_method(D_METHOD("play_speaker_pcm", "channel", "pcm"), &WiiMote::play_speaker_pcm);
+	ClassDB::bind_method(D_METHOD("set_disc_slot_led", "enabled"), &WiiMote::set_disc_slot_led);
 
 	// Custom IR Pointer Icon & Style
 	ClassDB::bind_method(D_METHOD("set_ir_cursor_visible", "visible"), &WiiMote::set_ir_cursor_visible);
@@ -148,15 +156,29 @@ void WiiMote::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_wii_fog", "enabled", "start", "end", "color"), &WiiMote::set_wii_fog);
 	ClassDB::bind_method(D_METHOD("set_widescreen", "enabled"), &WiiMote::set_widescreen);
 	ClassDB::bind_method(D_METHOD("is_widescreen"), &WiiMote::is_widescreen);
+	ClassDB::bind_method(D_METHOD("set_2d_overscan_padding", "pad_x", "pad_y"), &WiiMote::set_2d_overscan_padding);
+	ClassDB::bind_method(D_METHOD("get_2d_overscan_padding"), &WiiMote::get_2d_overscan_padding);
 	ClassDB::bind_method(D_METHOD("is_progressive_480p"), &WiiMote::is_progressive_480p);
 	ClassDB::bind_method(D_METHOD("get_tv_region"), &WiiMote::get_tv_region);
 	ClassDB::bind_method(D_METHOD("set_clear_color", "color"), &WiiMote::set_clear_color);
 	ClassDB::bind_method(D_METHOD("set_ambient_light", "color"), &WiiMote::set_ambient_light);
 	ClassDB::bind_method(D_METHOD("set_debug_overlay_visible", "visible"), &WiiMote::set_debug_overlay_visible);
 	ClassDB::bind_method(D_METHOD("is_debug_overlay_visible"), &WiiMote::is_debug_overlay_visible);
+	ClassDB::bind_method(D_METHOD("flush_gpu_caches"), &WiiMote::flush_gpu_caches);
 	ClassDB::bind_method(D_METHOD("get_free_mem1_bytes"), &WiiMote::get_free_mem1_bytes);
 	ClassDB::bind_method(D_METHOD("get_free_mem2_bytes"), &WiiMote::get_free_mem2_bytes);
 	ClassDB::bind_method(D_METHOD("is_sd_mounted"), &WiiMote::is_sd_mounted);
+	ClassDB::bind_method(D_METHOD("is_usb_mounted"), &WiiMote::is_usb_mounted);
+	ClassDB::bind_method(D_METHOD("save_data", "filename", "data"), &WiiMote::save_data);
+	ClassDB::bind_method(D_METHOD("load_data", "filename"), &WiiMote::load_data);
+	ClassDB::bind_method(D_METHOD("has_save_data", "filename"), &WiiMote::has_save_data);
+	ClassDB::bind_method(D_METHOD("delete_save_data", "filename"), &WiiMote::delete_save_data);
+	ClassDB::bind_method(D_METHOD("get_system_language"), &WiiMote::get_system_language);
+	ClassDB::bind_method(D_METHOD("get_sensor_bar_position"), &WiiMote::get_sensor_bar_position);
+	ClassDB::bind_method(D_METHOD("get_sound_mode"), &WiiMote::get_sound_mode);
+	ClassDB::bind_method(D_METHOD("get_nickname"), &WiiMote::get_nickname);
+	ClassDB::bind_method(D_METHOD("is_dolphin_emulator"), &WiiMote::is_dolphin_emulator);
+	ClassDB::bind_method(D_METHOD("get_uptime_ms"), &WiiMote::get_uptime_ms);
 	ClassDB::bind_method(D_METHOD("return_to_loader"), &WiiMote::return_to_loader);
 	ClassDB::bind_method(D_METHOD("reboot_to_wii_menu"), &WiiMote::reboot_to_wii_menu);
 	ClassDB::bind_method(D_METHOD("power_off"), &WiiMote::power_off);
@@ -301,5 +323,27 @@ bool WiiMote::is_sd_mounted() const { return false; }
 void WiiMote::return_to_loader() {}
 void WiiMote::reboot_to_wii_menu() {}
 void WiiMote::power_off() {}
+Vector2 WiiMote::get_dpad_vector(int p_channel, bool p_sideways) const { return Vector2(); }
+bool WiiMote::is_nunchuk_connected(int p_channel) const { return false; }
+void WiiMote::set_stick_deadzone(float p_deadzone) {}
+float WiiMote::get_stick_deadzone() const { return 0.1f; }
+bool WiiMote::is_gc_button_just_released(int p_port, int p_button) const { return false; }
+void WiiMote::gc_rumble_pulse(int p_port, int p_duration_ms) {}
+void WiiMote::stop_all_rumble() {}
+void WiiMote::set_disc_slot_led(bool p_enabled) {}
+void WiiMote::set_2d_overscan_padding(int p_pad_x, int p_pad_y) {}
+Vector2i WiiMote::get_2d_overscan_padding() const { return Vector2i(16, 14); }
+void WiiMote::flush_gpu_caches() {}
+bool WiiMote::is_usb_mounted() const { return false; }
+bool WiiMote::save_data(const String &p_filename, const PackedByteArray &p_data) { return false; }
+PackedByteArray WiiMote::load_data(const String &p_filename) const { return PackedByteArray(); }
+bool WiiMote::has_save_data(const String &p_filename) const { return false; }
+bool WiiMote::delete_save_data(const String &p_filename) { return false; }
+String WiiMote::get_system_language() const { return "en"; }
+int WiiMote::get_sensor_bar_position() const { return 1; }
+int WiiMote::get_sound_mode() const { return 1; }
+String WiiMote::get_nickname() const { return "Wii"; }
+bool WiiMote::is_dolphin_emulator() const { return false; }
+int64_t WiiMote::get_uptime_ms() const { return 0; }
 
 #endif

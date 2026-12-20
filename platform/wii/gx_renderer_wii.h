@@ -263,6 +263,8 @@ public:
 	void set_quality_preset(QualityPreset p_preset);
 	bool is_performance_preset() const { return config.preset == QUALITY_PERFORMANCE; }
 	void set_widescreen(bool p_enabled);
+	void set_2d_overscan_padding(int p_pad_x, int p_pad_y);
+	Vector2i get_2d_overscan_padding() const;
 	void set_clear_color(const Color &p_color);
 	void set_ambient_color(const Color &p_color) { ambient_color = p_color; }
 	void set_tonemap(const TonemapState &p_tm) { tonemap = p_tm;

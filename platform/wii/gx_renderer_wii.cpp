@@ -245,6 +245,8 @@ static void _wii_vi_retrace_cb(u32 p_count) {
 }
 static void *g_reserved_mem1_fifo = nullptr;
 static bool g_fifo_is_mem1 = false;
+static int g_overscan_pad_x = 16;
+static int g_overscan_pad_y = 14;
 extern "C" void godot_wii_set_mem1_fifo(void *p_ptr) {
 	g_reserved_mem1_fifo = p_ptr;
 }
@@ -339,10 +341,10 @@ bool GXRendererWii::initialize(const Config &p_config) {
 	GX_SetScissor(0, 0, rmode->fbWidth, rmode->efbHeight);
 	GX_SetDispCopySrc(0, 0, rmode->fbWidth, rmode->efbHeight);
 	GX_SetDispCopyDst(rmode->fbWidth, xfb_height);
-	// 480i uses full deflicker vfilter, 480p uses crisp 3-tap AA filter
-	static u8 vf_480p[7] = { 0, 0, 10, 44, 10, 0, 0 };
+	// 480p sharp (no blur), 480i clean 3-tap deflicker (no 7-tap vaseline blur)
+	static u8 vf_480i[7] = { 0, 0, 12, 40, 12, 0, 0 };
 	bool is_prog = (rmode->viTVMode & VI_NON_INTERLACE) != 0;
-	GX_SetCopyFilter(rmode->aa, rmode->sample_pattern, GX_TRUE, is_prog ? vf_480p : rmode->vfilter);
+	GX_SetCopyFilter(rmode->aa, rmode->sample_pattern, is_prog ? GX_FALSE : GX_TRUE, is_prog ? rmode->vfilter : vf_480i);
 	GX_SetFieldMode(rmode->field_rendering, ((rmode->viHeight == 2 * rmode->xfbHeight) ? GX_ENABLE : GX_DISABLE));
 
 	// 24-bit color + Z in EFB with hardware dither
@@ -563,7 +565,7 @@ if (w > max_dim || h > max_dim) { if (w >= h) { h = MAX(4, (h*max_dim)/w); w = m
 w = MAX(4, (w + 3) & ~3); h = MAX(4, (h + 3) & ~3);
 if (w != img->get_width() || h != img->get_height()) {
 if (img->has_mipmaps()) img->clear_mipmaps();
-img->resize(w, h, (!is_font && (img->get_width() > w*2 || img->get_height() > h*2)) ? Image::INTERPOLATE_NEAREST : Image::INTERPOLATE_BILINEAR);
+img->resize(w, h, Image::INTERPOLATE_BILINEAR);
 if (img->get_width() != w || img->get_height() != h) return false;
 }
 if (img->get_format() != Image::FORMAT_RGBA8) {
@@ -577,7 +579,18 @@ if (!src || img->get_data().size() < w * h * 4) return false;
 bool is_op = !is_font, smooth_a = false;
 if (is_op) { size_t n = (size_t)w * (size_t)h; for (size_t pi = 0; pi < n; pi++) { uint8_t a = src[pi*4+3]; if (a < 250) { is_op = false; if (a > 24 && a < 230) { smooth_a = true; break; } } } }
 bool use_5a3 = (!is_font && !is_op && (!smooth_a || is_performance_preset() || low_m || crit_m));
-size_t bsz = (is_op || is_font || use_5a3) ? ((size_t)w * (size_t)h * 2) : ((size_t)w * (size_t)h * 4);
+bool use_mips = (!is_font && !config.nearest_filtering && w >= 8 && h >= 8 && ((w & (w - 1)) == 0) && ((h & (h - 1)) == 0));
+int mip_levels = 1;
+size_t bpp = (is_op || is_font || use_5a3) ? 2u : 4u;
+size_t bsz = (size_t)w * (size_t)h * bpp;
+if (use_mips) {
+	int mw = w, mh = h;
+	while (mw >= 8 && mh >= 8) {
+		mw >>= 1; mh >>= 1;
+		bsz += (size_t)mw * (size_t)mh * bpp;
+		mip_levels++;
+	}
+}
 uint8_t *dst = nullptr;
 #ifdef WII_ENABLED
 WiiGpuPool *tpool = g_tex_pool.base ? &g_tex_pool : (g_mesh_pool.base ? &g_mesh_pool : nullptr);
@@ -606,19 +619,54 @@ if (!dst) return false;
 dst = (uint8_t *)memalign(WII_DMA_ALIGN, bsz); if (!dst) return false;
 #endif
 uint8_t *out = dst;
-for (int by = 0; by < h; by += 4) for (int bx = 0; bx < w; bx += 4) {
-if (is_font) { for (int y=0;y<4;y++){ const uint8_t *r=src+(((by+y)*w+bx)*4); for(int x=0;x<4;x++,r+=4){ *out++=r[3]; *out++=(uint8_t)(((unsigned)r[0]*77u+(unsigned)r[1]*150u+(unsigned)r[2]*29u)>>8); } } }
-else if (is_op) { for (int y=0;y<4;y++){ const uint8_t *r=src+(((by+y)*w+bx)*4); for(int x=0;x<4;x++,r+=4){ uint16_t c=(uint16_t)(((r[0]&0xF8u)<<8)|((r[1]&0xFCu)<<3)|(r[2]>>3)); *out++=(uint8_t)(c>>8); *out++=(uint8_t)(c&0xFF); } } }
-else if (use_5a3) { for (int y=0;y<4;y++){ const uint8_t *r=src+(((by+y)*w+bx)*4); for(int x=0;x<4;x++,r+=4){ uint16_t c=(r[3]>=224)?(uint16_t)(0x8000u|((r[0]&0xF8u)<<7)|((r[1]&0xF8u)<<2)|(r[2]>>3)):(uint16_t)(((r[3]>>5)<<12)|((r[0]&0xF0u)<<4)|(r[1]&0xF0u)|(r[2]>>4)); *out++=(uint8_t)(c>>8); *out++=(uint8_t)(c&0xFF); } } }
-else { for (int y=0;y<4;y++){ const uint8_t *r=src+(((by+y)*w+bx)*4); for(int x=0;x<4;x++,r+=4){ *out++=r[3]; *out++=r[0]; } } for (int y=0;y<4;y++){ const uint8_t *r=src+(((by+y)*w+bx)*4); for(int x=0;x<4;x++,r+=4){ *out++=r[1]; *out++=r[2]; } } }
+auto swizzle_lvl = [&](const uint8_t *p_src, int p_w, int p_h) {
+for (int by = 0; by < p_h; by += 4) for (int bx = 0; bx < p_w; bx += 4) {
+if (is_font) { for (int y=0;y<4;y++){ const uint8_t *r=p_src+(((by+y)*p_w+bx)*4); for(int x=0;x<4;x++,r+=4){ *out++=r[3]; *out++=(uint8_t)(((unsigned)r[0]*77u+(unsigned)r[1]*150u+(unsigned)r[2]*29u)>>8); } } }
+else if (is_op) { for (int y=0;y<4;y++){ const uint8_t *r=p_src+(((by+y)*p_w+bx)*4); for(int x=0;x<4;x++,r+=4){ uint16_t c=(uint16_t)(((r[0]&0xF8u)<<8)|((r[1]&0xFCu)<<3)|(r[2]>>3)); *out++=(uint8_t)(c>>8); *out++=(uint8_t)(c&0xFF); } } }
+else if (use_5a3) { for (int y=0;y<4;y++){ const uint8_t *r=p_src+(((by+y)*p_w+bx)*4); for(int x=0;x<4;x++,r+=4){ uint16_t c=(r[3]>=224)?(uint16_t)(0x8000u|((r[0]&0xF8u)<<7)|((r[1]&0xF8u)<<2)|(r[2]>>3)):(uint16_t)(((r[3]>>5)<<12)|((r[0]&0xF0u)<<4)|(r[1]&0xF0u)|(r[2]>>4)); *out++=(uint8_t)(c>>8); *out++=(uint8_t)(c&0xFF); } } }
+else { for (int y=0;y<4;y++){ const uint8_t *r=p_src+(((by+y)*p_w+bx)*4); for(int x=0;x<4;x++,r+=4){ *out++=r[3]; *out++=r[0]; } } for (int y=0;y<4;y++){ const uint8_t *r=p_src+(((by+y)*p_w+bx)*4); for(int x=0;x<4;x++,r+=4){ *out++=r[1]; *out++=r[2]; } } }
+}
+};
+swizzle_lvl(src, w, h);
+if (use_mips && mip_levels > 1) {
+	// build hardware mipmaps with 2x2 box filter for trilinear + 4x aniso
+	Vector<uint8_t> cur_buf, nxt_buf;
+	int cw = w, ch = h;
+	const uint8_t *csrc = src;
+	for (int ml = 1; ml < mip_levels; ml++) {
+		int nw = cw >> 1, nh = ch >> 1;
+		if (nxt_buf.resize(nw * nh * 4) != OK) { use_mips = false; break; }
+		uint8_t *nd = nxt_buf.ptrw();
+		for (int y = 0; y < nh; y++) {
+			const uint8_t *r0 = csrc + (size_t)(y * 2) * (size_t)cw * 4u;
+			const uint8_t *r1 = r0 + (size_t)cw * 4u;
+			uint8_t *row = nd + (size_t)y * (size_t)nw * 4u;
+			for (int x = 0; x < nw; x++) {
+				const uint8_t *p00 = r0 + x * 8, *p01 = p00 + 4;
+				const uint8_t *p10 = r1 + x * 8, *p11 = p10 + 4;
+				for (int c = 0; c < 4; c++) {
+					row[x * 4 + c] = (uint8_t)(((unsigned)p00[c] + p01[c] + p10[c] + p11[c] + 2u) >> 2);
+				}
+			}
+		}
+		swizzle_lvl(nd, nw, nh);
+		cur_buf = nxt_buf;
+		csrc = cur_buf.ptr();
+		cw = nw; ch = nh;
+	}
 }
 TexEntry e; e.buffer = dst; e.width = w; e.height = h; e.bytes = (uint32_t)bsz; e.last_used_frame = frame_counter;
 #ifdef WII_ENABLED
 DCFlushRange(dst, bsz);
 u8 wrap = is_font ? GX_CLAMP : GX_REPEAT, fmt = is_font ? GX_TF_IA8 : (is_op ? GX_TF_RGB565 : (use_5a3 ? GX_TF_RGB5A3 : GX_TF_RGBA8));
-GX_InitTexObj(&e.tex_obj, dst, (u16)w, (u16)h, fmt, wrap, wrap, GX_FALSE);
-GX_InitTexObjFilterMode(&e.tex_obj, (!is_font && config.nearest_filtering) ? GX_NEAR : GX_LINEAR, (!is_font && config.nearest_filtering) ? GX_NEAR : GX_LINEAR);
-GX_InitTexObjMaxAniso(&e.tex_obj, is_font ? GX_ANISO_1 : GX_ANISO_4);
+if (use_mips && mip_levels > 1) {
+	GX_InitTexObj(&e.tex_obj, dst, (u16)w, (u16)h, fmt, wrap, wrap, GX_TRUE);
+	GX_InitTexObjLOD(&e.tex_obj, GX_LIN_MIP_LIN, GX_LINEAR, 0.0f, (f32)(mip_levels - 1), -0.5f, GX_FALSE, GX_TRUE, GX_ANISO_4);
+} else {
+	GX_InitTexObj(&e.tex_obj, dst, (u16)w, (u16)h, fmt, wrap, wrap, GX_FALSE);
+	GX_InitTexObjFilterMode(&e.tex_obj, (!is_font && config.nearest_filtering) ? GX_NEAR : GX_LINEAR, (!is_font && config.nearest_filtering) ? GX_NEAR : GX_LINEAR);
+	GX_InitTexObjMaxAniso(&e.tex_obj, GX_ANISO_1);
+}
 GX_InitTexObj(&e.tex_obj_near, dst, (u16)w, (u16)h, fmt, wrap, wrap, GX_FALSE);
 GX_InitTexObjFilterMode(&e.tex_obj_near, GX_NEAR, GX_NEAR);
 GX_InitTexObjMaxAniso(&e.tex_obj_near, GX_ANISO_1);
@@ -811,6 +859,21 @@ void GXRendererWii::set_widescreen(bool p_enabled) {
 		VIDEO_Configure(rmode);
 		VIDEO_Flush();
 	}
+#endif
+}
+
+void GXRendererWii::set_2d_overscan_padding(int p_pad_x, int p_pad_y) {
+#ifdef WII_ENABLED
+	g_overscan_pad_x = CLAMP(p_pad_x, 0, 80);
+	g_overscan_pad_y = CLAMP(p_pad_y, 0, 60);
+#endif
+}
+
+Vector2i GXRendererWii::get_2d_overscan_padding() const {
+#ifdef WII_ENABLED
+	return Vector2i(g_overscan_pad_x, g_overscan_pad_y);
+#else
+	return Vector2i(16, 14);
 #endif
 }
 
@@ -1821,8 +1884,8 @@ void GXRendererWii::begin_2d() {
 		guOrtho(projection_2d, 0.0f, (f32)logical_2d_h, 0.0f, (f32)logical_2d_w, -1.0f, 1.0f);
 	} else {
 		// keep 2d ui inside tv overscan safe zone while 3d stays full edge-to-edge
-		f32 pad_x = 16.0f;
-		f32 pad_y = 14.0f;
+		f32 pad_x = (f32)g_overscan_pad_x;
+		f32 pad_y = (f32)g_overscan_pad_y;
 		GX_SetViewport(pad_x, pad_y, (f32)rmode->fbWidth - pad_x * 2.0f, (f32)rmode->efbHeight - pad_y * 2.0f, 0.0f, 1.0f);
 		GX_SetScissor(0, 0, (u32)rmode->fbWidth, (u32)rmode->efbHeight);
 		f32 ortho_w = config.widescreen_16_9 ? 854.0f : 640.0f;

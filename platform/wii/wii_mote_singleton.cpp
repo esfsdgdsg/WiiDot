@@ -42,8 +42,11 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <malloc.h>
+#include <sys/stat.h>
 #include <gccore.h>
+#include <ogc/ios.h>
 #include <wiiuse/wpad.h>
 
 namespace {
@@ -64,6 +67,8 @@ struct ChannelState {
 
 ChannelState g_channels[WiiMote::MAX_CHANNELS];
 uint32_t g_gc_connected_mask = 0;
+uint64_t g_gc_rumble_end_usec[4] = { 0, 0, 0, 0 };
+float g_stick_deadzone = 0.10f;
 
 bool g_ir_cursor_visible = true;
 Ref<Resource> g_ir_cursor_texture;
@@ -105,6 +110,12 @@ void WiiMote::poll() {
 	WPAD_ScanPads();
 	g_gc_connected_mask = PAD_ScanPads();
 	uint64_t now = OS::get_singleton() ? OS::get_singleton()->get_ticks_usec() : 0;
+	for (int p = 0; p < 4; p++) {
+		if (g_gc_rumble_end_usec[p] != 0 && now >= g_gc_rumble_end_usec[p]) {
+			g_gc_rumble_end_usec[p] = 0;
+			PAD_ControlMotor(p, PAD_MOTOR_STOP);
+		}
+	}
 
 	for (int ch = 0; ch < MAX_CHANNELS; ch++) {
 		u32 type = 0;
@@ -651,5 +662,173 @@ void WiiMote::return_to_loader() {
 }
 void WiiMote::reboot_to_wii_menu() { SYS_ResetSystem(SYS_RETURNTOMENU, 0, 0); }
 void WiiMote::power_off() { SYS_ResetSystem(SYS_POWEROFF, 0, 0); }
+
+Vector2 WiiMote::get_dpad_vector(int p_channel, bool p_sideways) const {
+	if (!_valid_chan(p_channel)) return Vector2();
+	uint32_t h = g_channels[p_channel].buttons_held;
+	float x = 0.0f, y = 0.0f;
+	if (p_sideways) {
+		if (h & BUTTON_UP) x -= 1.0f;
+		if (h & BUTTON_DOWN) x += 1.0f;
+		if (h & BUTTON_RIGHT) y -= 1.0f;
+		if (h & BUTTON_LEFT) y += 1.0f;
+	} else {
+		if (h & BUTTON_LEFT) x -= 1.0f;
+		if (h & BUTTON_RIGHT) x += 1.0f;
+		if (h & BUTTON_UP) y -= 1.0f;
+		if (h & BUTTON_DOWN) y += 1.0f;
+	}
+	Vector2 v(x, y);
+	return v.length_squared() > 1.0f ? v.normalized() : v;
+}
+
+bool WiiMote::is_nunchuk_connected(int p_channel) const {
+	return get_extension_type(p_channel) == EXT_NUNCHUK;
+}
+
+void WiiMote::set_stick_deadzone(float p_deadzone) { g_stick_deadzone = CLAMP(p_deadzone, 0.0f, 0.5f); }
+float WiiMote::get_stick_deadzone() const { return g_stick_deadzone; }
+
+bool WiiMote::is_gc_button_just_released(int p_port, int p_button) const {
+	if (p_port < 0 || p_port >= 4) return false;
+	return (PAD_ButtonsUp(p_port) & (u16)p_button) != 0;
+}
+
+void WiiMote::gc_rumble_pulse(int p_port, int p_duration_ms) {
+	if (p_port < 0 || p_port >= 4 || p_duration_ms <= 0) return;
+	PAD_ControlMotor(p_port, PAD_MOTOR_RUMBLE);
+	uint64_t now = OS::get_singleton() ? OS::get_singleton()->get_ticks_usec() : 0;
+	g_gc_rumble_end_usec[p_port] = now + (uint64_t)p_duration_ms * 1000ULL;
+}
+
+void WiiMote::stop_all_rumble() {
+	for (int i = 0; i < MAX_CHANNELS; i++) {
+		g_channels[i].rumble_end_usec = 0;
+		WPAD_Rumble(i, 0);
+	}
+	for (int p = 0; p < 4; p++) {
+		g_gc_rumble_end_usec[p] = 0;
+		PAD_ControlMotor(p, PAD_MOTOR_STOP);
+	}
+}
+
+void WiiMote::set_disc_slot_led(bool p_enabled) {
+	// hollywood gpio bit 5 controls the blue disc slot light
+	volatile u32 *gpio = (volatile u32 *)0xCD8000C0;
+	if (p_enabled) *gpio |= 0x20u;
+	else *gpio &= ~0x20u;
+}
+
+void WiiMote::set_2d_overscan_padding(int p_pad_x, int p_pad_y) {
+	DisplayServerWii *ds = Object::cast_to<DisplayServerWii>(DisplayServer::get_singleton());
+	if (ds && ds->get_gx_renderer()) ds->get_gx_renderer()->set_2d_overscan_padding(p_pad_x, p_pad_y);
+}
+
+Vector2i WiiMote::get_2d_overscan_padding() const {
+	DisplayServerWii *ds = Object::cast_to<DisplayServerWii>(DisplayServer::get_singleton());
+	if (ds && ds->get_gx_renderer()) return ds->get_gx_renderer()->get_2d_overscan_padding();
+	return Vector2i(16, 14);
+}
+
+void WiiMote::flush_gpu_caches() {
+	DisplayServerWii *ds = Object::cast_to<DisplayServerWii>(DisplayServer::get_singleton());
+	if (ds && ds->get_gx_renderer()) {
+		GXRendererWii::sync_gpu();
+		ds->get_gx_renderer()->clear_textures();
+	}
+}
+
+bool WiiMote::is_usb_mounted() const {
+	static int cached = -1;
+	if (cached < 0) {
+		FILE *f = fopen("usb:/", "r");
+		if (f) { fclose(f); cached = 1; } else { cached = 0; }
+	}
+	return cached == 1;
+}
+
+static String _wii_save_path(const String &p_filename) {
+	String clean = p_filename.get_file();
+	return String("sd:/wiidot_saves/") + clean;
+}
+
+bool WiiMote::save_data(const String &p_filename, const PackedByteArray &p_data) {
+	if (p_filename.is_empty()) return false;
+	mkdir("sd:/wiidot_saves", 0777);
+	CharString path = _wii_save_path(p_filename).utf8();
+	FILE *f = fopen(path.get_data(), "wb");
+	if (!f) return false;
+	size_t wrote = p_data.is_empty() ? 0 : fwrite(p_data.ptr(), 1, p_data.size(), f);
+	fclose(f);
+	return wrote == (size_t)p_data.size();
+}
+
+PackedByteArray WiiMote::load_data(const String &p_filename) const {
+	PackedByteArray out;
+	if (p_filename.is_empty()) return out;
+	CharString path = _wii_save_path(p_filename).utf8();
+	FILE *f = fopen(path.get_data(), "rb");
+	if (!f) return out;
+	fseek(f, 0, SEEK_END);
+	long sz = ftell(f);
+	fseek(f, 0, SEEK_SET);
+	if (sz > 0 && out.resize((int)sz) == OK) {
+		fread(out.ptrw(), 1, (size_t)sz, f);
+	}
+	fclose(f);
+	return out;
+}
+
+bool WiiMote::has_save_data(const String &p_filename) const {
+	if (p_filename.is_empty()) return false;
+	CharString path = _wii_save_path(p_filename).utf8();
+	struct stat st;
+	return stat(path.get_data(), &st) == 0;
+}
+
+bool WiiMote::delete_save_data(const String &p_filename) {
+	if (p_filename.is_empty()) return false;
+	CharString path = _wii_save_path(p_filename).utf8();
+	return remove(path.get_data()) == 0;
+}
+
+String WiiMote::get_system_language() const {
+	switch (CONF_GetLanguage()) {
+		case CONF_LANG_JAPANESE: return "ja";
+		case CONF_LANG_GERMAN: return "de";
+		case CONF_LANG_FRENCH: return "fr";
+		case CONF_LANG_SPANISH: return "es";
+		case CONF_LANG_ITALIAN: return "it";
+		case CONF_LANG_DUTCH: return "nl";
+		case CONF_LANG_SIMP_CHINESE: return "zh_s";
+		case CONF_LANG_TRAD_CHINESE: return "zh_t";
+		case CONF_LANG_KOREAN: return "ko";
+		default: return "en";
+	}
+}
+
+int WiiMote::get_sensor_bar_position() const { return CONF_GetSensorBarPosition(); }
+int WiiMote::get_sound_mode() const { return CONF_GetSoundMode(); }
+
+String WiiMote::get_nickname() const {
+	u8 nick[22] = {};
+	if (CONF_GetNickName(nick) > 0) {
+		return String::utf8((const char *)nick);
+	}
+	return "Wii";
+}
+
+bool WiiMote::is_dolphin_emulator() const {
+	static int cached = -1;
+	if (cached < 0) {
+		s32 fd = IOS_Open("/dev/dolphin", 0);
+		if (fd >= 0) { IOS_Close(fd); cached = 1; } else { cached = 0; }
+	}
+	return cached == 1;
+}
+
+int64_t WiiMote::get_uptime_ms() const {
+	return OS::get_singleton() ? (int64_t)OS::get_singleton()->get_ticks_msec() : 0;
+}
 
 #endif
