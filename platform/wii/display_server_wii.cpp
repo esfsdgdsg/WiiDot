@@ -1379,7 +1379,13 @@ static void _render_label3d_items(Camera3D *p_cam, GXRendererWii &p_gx) {
 	if (p_cam->get_keep_aspect_mode() == Camera3D::KEEP_WIDTH) {
 		tan_half_y /= aspect;
 	}
-	Size2 vp_sz = p_cam->get_viewport() ? p_cam->get_viewport()->get_visible_rect().size : Size2(640, 480);
+	Size2 vp_sz(p_gx.get_config().widescreen_16_9 ? 854.0f : 640.0f, 480.0f);
+	if (p_cam->get_viewport()) {
+		Size2 vr = p_cam->get_viewport()->get_visible_rect().size;
+		if (vr.y > vr.x) {
+			vp_sz = vr;
+		}
+	}
 	for (int i = 0; i < g_label3d_items.size(); i++) {
 		const Label3DItem &l = g_label3d_items[i];
 		Vector3 local = inv_cam.xform(l.pos);
