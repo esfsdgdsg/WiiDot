@@ -47,31 +47,47 @@
 #include <fat.h>
 #include <gccore.h>
 #include <ogc/lwp_watchdog.h>
+#include <ogc/machine/processor.h>
 #include <sys/iosupport.h>
 #include <unistd.h>
 #include <wiiuse/wpad.h>
 
 extern "C" {
 uint64_t __atomic_load_8(const volatile void *ptr, int) {
-	return *(const volatile uint64_t *)ptr;
+	u32 level;
+	_CPU_ISR_Disable(level);
+	uint64_t v = *(const volatile uint64_t *)ptr;
+	_CPU_ISR_Restore(level);
+	return v;
 }
 void __atomic_store_8(volatile void *ptr, uint64_t val, int) {
+	u32 level;
+	_CPU_ISR_Disable(level);
 	*(volatile uint64_t *)ptr = val;
+	_CPU_ISR_Restore(level);
 }
 bool __atomic_compare_exchange_8(volatile void *ptr, void *expected, uint64_t desired, bool, int, int) {
+	u32 level;
+	_CPU_ISR_Disable(level);
 	volatile uint64_t *p = (volatile uint64_t *)ptr;
 	uint64_t *exp = (uint64_t *)expected;
+	bool ok = false;
 	if (*p == *exp) {
 		*p = desired;
-		return true;
+		ok = true;
+	} else {
+		*exp = *p;
 	}
-	*exp = *p;
-	return false;
+	_CPU_ISR_Restore(level);
+	return ok;
 }
 uint64_t __atomic_fetch_add_8(volatile void *ptr, uint64_t val, int) {
+	u32 level;
+	_CPU_ISR_Disable(level);
 	volatile uint64_t *p = (volatile uint64_t *)ptr;
 	uint64_t old = *p;
 	*p = old + val;
+	_CPU_ISR_Restore(level);
 	return old;
 }
 }
@@ -100,6 +116,12 @@ class FileAccessWii : public FileAccessUnix {
 public:
 	virtual Error open_internal(const String &p_path, int p_mode_flags) override {
 		if (_is_mem_pck(p_path)) {
+			if (FileAccessUnix::is_open()) {
+				FileAccessUnix::close();
+			}
+			if (p_mode_flags != READ) {
+				return ERR_FILE_CANT_WRITE;
+			}
 			mem_mode = true;
 			mem_pos = 0;
 			mem_path = p_path;

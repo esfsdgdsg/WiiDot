@@ -31,6 +31,7 @@
 #include "display_server_wii.h"
 
 #include "api/wii_mote_singleton.h"
+#include "wii_shader_tev.h"
 
 #include "core/config/engine.h"
 #include "core/config/project_settings.h"
@@ -609,18 +610,20 @@ static void _collect_lights_and_env(Node *p_node, Vector<GXRendererWii::LightInf
 							dens += env->get_volumetric_fog_density() * 2.5f;
 						}
 						dens = MAX(0.0005f, dens);
-						float fend = CLAMP(1.8f / dens, 18.0f, 350.0f);
-						r_gx.set_fog(true, 1.5f, fend, fcol, true);
+						float fend = CLAMP(6.0f / dens, 28.0f, 350.0f);
+						r_gx.set_fog(true, 4.5f, fend, fcol, true);
 
 						// Blend sky and ambient toward fog color according to fog_sky_affect (Godot 4 parity)
 						float sky_aff = CLAMP(env->get_fog_sky_affect() * CLAMP(dens * 45.0f, 0.0f, 0.85f), 0.0f, 0.85f);
 						if (sky_aff > 0.01f) {
-							sky.sky_top_color = sky.sky_top_color.lerp(fcol, sky_aff);
-							sky.sky_horizon_color = sky.sky_horizon_color.lerp(fcol, sky_aff);
-							sky.ground_horizon_color = sky.ground_horizon_color.lerp(fcol, sky_aff);
-							sky.ground_bottom_color = sky.ground_bottom_color.lerp(fcol, sky_aff * 0.7f);
-							r_gx.set_sky(sky);
-							r_gx.set_clear_color(sky.sky_horizon_color * sky.sky_energy * sky.energy_multiplier);
+							if (bgm == Environment::BG_SKY) {
+								sky.sky_top_color = sky.sky_top_color.lerp(fcol, sky_aff);
+								sky.sky_horizon_color = sky.sky_horizon_color.lerp(fcol, sky_aff);
+								sky.ground_horizon_color = sky.ground_horizon_color.lerp(fcol, sky_aff);
+								sky.ground_bottom_color = sky.ground_bottom_color.lerp(fcol, sky_aff * 0.7f);
+								r_gx.set_sky(sky);
+								r_gx.set_clear_color(sky.sky_horizon_color * sky.sky_energy * sky.energy_multiplier);
+							}
 							amb = amb.lerp(fcol, sky_aff * 0.55f);
 							r_gx.set_ambient_color(Color(CLAMP(amb.r, 0.04f, 1.0f), CLAMP(amb.g, 0.04f, 1.0f), CLAMP(amb.b, 0.04f, 1.0f), 1.0f));
 						}
@@ -774,10 +777,31 @@ static void _extract_material(const Ref<Material> &p_mat, GXRendererWii::Materia
 			}
 		}
 	} else if (ShaderMaterial *sm = Object::cast_to<ShaderMaterial>(p_mat.ptr())) {
+		// Cached full GLSL-to-GX-TEV translator for 3D ShaderMaterials
+		static HashMap<uint64_t, WiiShaderTev::CompiledProgram> s_glsl3d_cache;
+		const WiiShaderTev::CompiledProgram *prog = nullptr;
+		if (sm->get_shader().is_valid()) {
+			uint64_t sid = (uint64_t)sm->get_shader()->get_instance_id();
+			if (const WiiShaderTev::CompiledProgram *cached = s_glsl3d_cache.getptr(sid)) {
+				prog = cached;
+			} else {
+				const String &code = sm->get_shader()->get_code();
+				s_glsl3d_cache[sid] = WiiShaderTev::compile(code);
+				prog = s_glsl3d_cache.getptr(sid);
+			}
+		}
+		bool uses_time = false;
+		if (prog && prog->valid) {
+			prog->apply_to_material(r_ms, OS::get_singleton() ? (double)OS::get_singleton()->get_ticks_usec() / 1000000.0 : 0.0);
+			uses_time = prog->uses_time;
+		}
+		struct { bool uses_time; } info = { uses_time };
+
 		Variant vcol = sm->get_shader_parameter("albedo");
 		if (vcol.get_type() != Variant::COLOR) vcol = sm->get_shader_parameter("albedo_color");
 		if (vcol.get_type() != Variant::COLOR) vcol = sm->get_shader_parameter("color");
 		if (vcol.get_type() != Variant::COLOR) vcol = sm->get_shader_parameter("tint");
+		if (vcol.get_type() != Variant::COLOR) vcol = sm->get_shader_parameter("modulate");
 		if (vcol.get_type() == Variant::COLOR) {
 			r_ms.albedo = vcol;
 			if (r_ms.albedo.a < 0.99f) r_ms.transparent = true;
@@ -786,16 +810,62 @@ static void _extract_material(const Ref<Material> &p_mat, GXRendererWii::Materia
 		if (vem.get_type() != Variant::COLOR) vem = sm->get_shader_parameter("emission_color");
 		if (vem.get_type() == Variant::COLOR) {
 			r_ms.emission = vem;
+			Variant ven = sm->get_shader_parameter("emission_energy");
+			if (ven.get_type() == Variant::FLOAT || ven.get_type() == Variant::INT) {
+				r_ms.emission *= (float)ven;
+			}
+		}
+		Variant vrough = sm->get_shader_parameter("roughness");
+		if (vrough.get_type() == Variant::FLOAT || vrough.get_type() == Variant::INT) {
+			r_ms.roughness = (float)vrough;
+		}
+		Variant vspec = sm->get_shader_parameter("specular");
+		if (vspec.get_type() == Variant::FLOAT || vspec.get_type() == Variant::INT) {
+			r_ms.specular = (float)vspec;
+		}
+		Variant vsc = sm->get_shader_parameter("uv1_scale");
+		if (vsc.get_type() == Variant::VECTOR3) {
+			Vector3 s3 = vsc;
+			r_ms.uv_scale = Vector2(s3.x, s3.y);
+		} else if (vsc.get_type() == Variant::VECTOR2) {
+			r_ms.uv_scale = vsc;
+		}
+		Variant voff = sm->get_shader_parameter("uv1_offset");
+		if (voff.get_type() == Variant::VECTOR3) {
+			Vector3 o3 = voff;
+			r_ms.uv_offset = Vector2(o3.x, o3.y);
+		} else if (voff.get_type() == Variant::VECTOR2) {
+			r_ms.uv_offset = voff;
+		}
+		if (info.uses_time) {
+			Variant vspd = sm->get_shader_parameter("scroll_speed");
+			if (vspd.get_type() == Variant::VECTOR2) {
+				double t_sec = OS::get_singleton() ? ((double)OS::get_singleton()->get_ticks_usec() / 1000000.0) : 0.0;
+				r_ms.uv_offset += (Vector2)vspd * (float)t_sec;
+			}
 		}
 		Variant vtex = sm->get_shader_parameter("texture_albedo");
 		if (vtex.get_type() != Variant::OBJECT) vtex = sm->get_shader_parameter("albedo_texture");
+		if (vtex.get_type() != Variant::OBJECT) vtex = sm->get_shader_parameter("main_tex");
 		if (vtex.get_type() != Variant::OBJECT) vtex = sm->get_shader_parameter("tex");
 		if (vtex.get_type() == Variant::OBJECT) {
 			Ref<Texture2D> stex = Object::cast_to<Texture2D>(vtex.get_validated_object());
 			r_ms.texture_key = _ensure_gx_texture(stex, r_gx);
 		}
-		if (sm->get_shader().is_valid() && sm->get_shader()->get_code().contains("unshaded")) {
-			r_ms.unshaded = true;
+		if (!r_gx.is_performance_preset()) {
+			Variant vnrm = sm->get_shader_parameter("texture_normal");
+			if (vnrm.get_type() != Variant::OBJECT) vnrm = sm->get_shader_parameter("normal_map");
+			if (vnrm.get_type() != Variant::OBJECT) vnrm = sm->get_shader_parameter("normal_texture");
+			if (vnrm.get_type() == Variant::OBJECT) {
+				Ref<Texture2D> ntex = Object::cast_to<Texture2D>(vnrm.get_validated_object());
+				r_ms.normal_texture_key = _ensure_gx_texture(ntex, r_gx);
+			}
+			Variant vnsc = sm->get_shader_parameter("normal_scale");
+			if (vnsc.get_type() != Variant::FLOAT && vnsc.get_type() != Variant::INT) vnsc = sm->get_shader_parameter("normal_map_depth");
+			if (vnsc.get_type() != Variant::FLOAT && vnsc.get_type() != Variant::INT) vnsc = sm->get_shader_parameter("normal_depth");
+			if (vnsc.get_type() == Variant::FLOAT || vnsc.get_type() == Variant::INT) {
+				r_ms.normal_scale = (float)vnsc;
+			}
 		}
 	} else if (WiiMaterial *wm = Object::cast_to<WiiMaterial>(p_mat.ptr())) {
 		double t_sec = OS::get_singleton() ? ((double)OS::get_singleton()->get_ticks_usec() / 1000000.0) : 0.0;
@@ -1409,30 +1479,103 @@ static void _render_label3d_items(Camera3D *p_cam, GXRendererWii &p_gx) {
 	g_label3d_items.clear();
 }
 
+struct Glsl2DInfo {
+	bool is_screen_space = false;
+	bool has_dither = false;
+	bool has_scanlines = false;
+	bool has_vignette = false;
+};
+
+static Glsl2DInfo _analyze_glsl_2d(const Ref<Material> &p_mat) {
+	static HashMap<uint64_t, Glsl2DInfo> s_glsl2d_cache;
+	Glsl2DInfo info;
+	Ref<ShaderMaterial> sm = p_mat;
+	if (sm.is_valid() && sm->get_shader().is_valid()) {
+		uint64_t sid = (uint64_t)sm->get_shader()->get_instance_id();
+		if (const Glsl2DInfo *cached = s_glsl2d_cache.getptr(sid)) {
+			return *cached;
+		}
+		String low = sm->get_shader()->get_code().to_lower();
+		info.is_screen_space = low.contains("hint_screen_texture") || low.contains("screen_texture");
+		info.has_dither = low.contains("dither") || low.contains("posteriz") || low.contains("color_depth") || low.contains("quantiz");
+		info.has_scanlines = low.contains("scanline") || low.contains("grille") || low.contains("crt");
+		info.has_vignette = low.contains("vignette");
+		s_glsl2d_cache[sid] = info;
+	}
+	return info;
+}
+
+static void _emulate_screen_shader_2d(const Rect2 &p_rect, const Glsl2DInfo &p_info, const Ref<Material> &p_mat, GXRendererWii &r_gx) {
+#ifdef WII_ENABLED
+	if (p_info.has_dither) {
+		GX_SetDither(GX_TRUE);
+	}
+#endif
+	// Subtle GX-native scanline / vignette emulation for CRT post-processing shaders
+	if (p_info.has_scanlines && p_rect.size.y > 16.0f) {
+		float alpha = 0.08f;
+		Ref<ShaderMaterial> sm = p_mat;
+		if (sm.is_valid()) {
+			Variant v = sm->get_shader_parameter("scanlines_opacity");
+			if (v.get_type() != Variant::FLOAT) v = sm->get_shader_parameter("scanline_opacity");
+			if (v.get_type() == Variant::FLOAT) alpha = CLAMP((float)v * 0.25f, 0.02f, 0.22f);
+		}
+		Color sc(0.0f, 0.0f, 0.0f, alpha);
+		for (float y = p_rect.position.y; y < p_rect.position.y + p_rect.size.y; y += 4.0f) {
+			r_gx.draw_rect_2d(Rect2(p_rect.position.x, y, p_rect.size.x, 1.5f), sc);
+		}
+	}
+	if (p_info.has_vignette && p_rect.size.x > 32.0f && p_rect.size.y > 32.0f) {
+		float bw = p_rect.size.x * 0.06f;
+		float bh = p_rect.size.y * 0.06f;
+		Color vc(0.0f, 0.0f, 0.0f, 0.18f);
+		r_gx.draw_rect_2d(Rect2(p_rect.position.x, p_rect.position.y, p_rect.size.x, bh), vc);
+		r_gx.draw_rect_2d(Rect2(p_rect.position.x, p_rect.position.y + p_rect.size.y - bh, p_rect.size.x, bh), vc);
+		r_gx.draw_rect_2d(Rect2(p_rect.position.x, p_rect.position.y + bh, bw, p_rect.size.y - bh * 2.0f), vc);
+		r_gx.draw_rect_2d(Rect2(p_rect.position.x + p_rect.size.x - bw, p_rect.position.y + bh, bw, p_rect.size.y - bh * 2.0f), vc);
+	}
+}
+
 static void _render_live_2d(Node *p_node, GXRendererWii &r_gx, bool p_ir_valid, const Vector2 &p_ir_pos, bool p_a_just_pressed, bool p_osk_active) {
 	if (!p_node) return;
 	if (ColorRect *cr = Object::cast_to<ColorRect>(p_node)) {
 		if (cr->is_visible_in_tree()) {
-			r_gx.draw_rect_2d(_ctrl_screen_rect(cr), cr->get_color() * cr->get_modulate());
+			Glsl2DInfo ginfo = _analyze_glsl_2d(cr->get_material());
+			if (ginfo.is_screen_space) {
+				_emulate_screen_shader_2d(_ctrl_screen_rect(cr), ginfo, cr->get_material(), r_gx);
+			} else {
+				Color col = cr->get_color() * cr->get_modulate();
+				Ref<ShaderMaterial> sm = cr->get_material();
+				if (sm.is_valid()) {
+					Variant vcol = sm->get_shader_parameter("color");
+					if (vcol.get_type() != Variant::COLOR) vcol = sm->get_shader_parameter("tint");
+					if (vcol.get_type() == Variant::COLOR) col *= (Color)vcol;
+				}
+				r_gx.draw_rect_2d(_ctrl_screen_rect(cr), col);
+			}
 		}
 	} else if (TextureRect *tr = Object::cast_to<TextureRect>(p_node)) {
 		if (tr->is_visible_in_tree() && tr->get_texture().is_valid()) {
-			uint64_t tkey = _ensure_gx_texture(tr->get_texture(), r_gx);
-			if (tkey != 0) {
-				Transform2D xf = tr->get_global_transform_with_canvas();
-				Vector2 sz = tr->get_size();
-				Vector2 p0 = xf.xform(Vector2(0, 0));
-				Vector2 p1 = xf.xform(Vector2(sz.x, 0));
-				Vector2 p2 = xf.xform(Vector2(sz.x, sz.y));
-				Vector2 p3 = xf.xform(Vector2(0, sz.y));
-				r_gx.draw_textured_quad_2d(p0, p1, p2, p3, tkey, Rect2(0, 0, 1, 1), tr->get_modulate() * tr->get_self_modulate());
+			Glsl2DInfo ginfo = _analyze_glsl_2d(tr->get_material());
+			if (ginfo.is_screen_space) {
+				_emulate_screen_shader_2d(_ctrl_screen_rect(tr), ginfo, tr->get_material(), r_gx);
+			} else {
+				uint64_t tkey = _ensure_gx_texture(tr->get_texture(), r_gx);
+				if (tkey != 0) {
+					Transform2D xf = tr->get_global_transform_with_canvas();
+					Vector2 sz = tr->get_size();
+					Vector2 p0 = xf.xform(Vector2(0, 0));
+					Vector2 p1 = xf.xform(Vector2(sz.x, 0));
+					Vector2 p2 = xf.xform(Vector2(sz.x, sz.y));
+					Vector2 p3 = xf.xform(Vector2(0, sz.y));
+					r_gx.draw_textured_quad_2d(p0, p1, p2, p3, tkey, Rect2(0, 0, 1, 1), tr->get_modulate() * tr->get_self_modulate());
+				}
 			}
 		}
 	} else if (Sprite2D *sp = Object::cast_to<Sprite2D>(p_node)) {
 		if (sp->is_visible_in_tree()) {
-			Ref<ShaderMaterial> sm = sp->get_material();
-			bool is_screen_shader = sm.is_valid() && sm->get_shader().is_valid() && sm->get_shader()->get_code().contains("hint_screen_texture");
-			if (!is_screen_shader) {
+			Glsl2DInfo ginfo = _analyze_glsl_2d(sp->get_material());
+			if (!ginfo.is_screen_space) {
 				Ref<Texture2D> tex = sp->get_texture();
 				Transform2D ct = sp->get_viewport() ? sp->get_viewport()->get_canvas_transform() : Transform2D();
 				Vector2 pos = ct.xform(sp->get_global_position());

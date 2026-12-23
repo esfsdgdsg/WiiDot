@@ -40,6 +40,7 @@
 #include <sys/stat.h>
 
 #ifdef WII_ENABLED
+#include <dirent.h>
 #include <errno.h>
 #include <fat.h>
 #include <gccore.h>
@@ -50,6 +51,8 @@
 
 extern "C" void __exception_setreload(int t);
 extern "C" void godot_wii_set_mem1_fifo(void *p_ptr);
+extern "C" void godot_wii_init_large_pool(void *p_base, size_t p_bytes);
+extern "C" size_t godot_wii_large_pool_free_bytes();
 
 static void _xfb_fill_rect(u32 *p_xfb, int p_stride_u32, int p_x, int p_y, int p_w, int p_h, u32 p_ycbcr) {
 	int x0 = p_x & ~1;
@@ -344,9 +347,8 @@ fclose(cf);
 break;
 }
 }
-fatUnmount("sd:");
-fatUnmount("usb:");
-SYS_Report("[GODOT-WII-SDFIX2] Unmounted FAT before Main::setup()\n");
+// Keep FAT mounted so user:// saves and streamed assets remain accessible at runtime.
+SYS_Report("[GODOT-WII-SDFIX2] Preloaded PCK into RAM; keeping FAT mounted for user:// and streaming\n");
 #endif
 return "wii_mem2.pck";
 }
@@ -356,10 +358,42 @@ fclose(f);
 }
 } else {
 fclose(f);
+#ifdef WII_ENABLED
+SYS_Report("[GODOT-WII] Streaming %s from SD/USB (sz=%ld)\n", pck_paths[i], sz);
+#endif
 }
 return pck_paths[i];
 }
 }
+#ifdef WII_ENABLED
+	// Fallback: scan sd:/pcks/*, usb:/pcks/*, sd:/apps/*, usb:/apps/* for game.pck
+	// (handles Dolphin / direct .dol launch where argv[0] has no parent folder).
+	static char scanned_pck[256];
+	static const char *scan_roots[] = { "sd:/pcks", "usb:/pcks", "sd:/apps", "usb:/apps" };
+	for (int r = 0; r < 4; r++) {
+		DIR *d = opendir(scan_roots[r]);
+		if (!d) {
+			continue;
+		}
+		struct dirent *ent = nullptr;
+		while ((ent = readdir(d)) != nullptr) {
+			if (ent->d_name[0] == '.') {
+				continue;
+			}
+			snprintf(scanned_pck, sizeof(scanned_pck), "%s/%s/game.pck", scan_roots[r], ent->d_name);
+			FILE *f = fopen(scanned_pck, "rb");
+			if (f) {
+				fseek(f, 0, SEEK_END);
+				long sz = ftell(f);
+				fclose(f);
+				closedir(d);
+				SYS_Report("[GODOT-WII] Found %s via directory scan, streaming from SD/USB (sz=%ld)\n", scanned_pck, sz);
+				return scanned_pck;
+			}
+		}
+		closedir(d);
+	}
+#endif
 	return nullptr;
 }
 
@@ -394,7 +428,7 @@ int main(int argc, char *argv[]) {
 	__exception_setreload(5);
 	SYS_Report("[GODOT-WII] main() entered A1=%p..%p A2=%p..%p\n",
 			SYS_GetArena1Lo(), SYS_GetArena1Hi(), SYS_GetArena2Lo(), SYS_GetArena2Hi());
-	// reserve GX FIFO in MEM1 before heap fills it (real Wii PI FIFO needs MEM1)
+	// Reserve GX FIFO in MEM1 before heap fills it (real Wii PI FIFO needs MEM1).
 	{
 		uintptr_t a1hi = (uintptr_t)SYS_GetArena1Hi() & ~(uintptr_t)31u;
 		uintptr_t a1lo = ((uintptr_t)SYS_GetArena1Lo() + 31u) & ~(uintptr_t)31u;
@@ -408,7 +442,25 @@ int main(int argc, char *argv[]) {
 #endif
 	OS_Wii os;
 
+	// Detect PCK BEFORE carving the MEM2 large-alloc pool so an embedded
+	// WPCK/WPKZ/WCFG at 0x92000000 is never clobbered by Arena2Hi reallocation.
 	const char *pck = _detect_pck((argc > 0 && argv) ? argv[0] : nullptr);
+
+#ifdef WII_ENABLED
+	// Carve dedicated 8MB MEM2 pool exclusively for >=128KB allocations.
+	{
+		uintptr_t a2hi = (uintptr_t)SYS_GetArena2Hi() & ~(uintptr_t)31u;
+		uintptr_t a2lo = ((uintptr_t)SYS_GetArena2Lo() + 31u) & ~(uintptr_t)31u;
+		size_t want_pool = 8u * 1024u * 1024u;
+		if (a2hi > a2lo + want_pool + 20u * 1024u * 1024u) {
+			uintptr_t pool_addr = (a2hi - want_pool) & ~(uintptr_t)31u;
+			SYS_SetArena2Hi((void *)pool_addr);
+			godot_wii_init_large_pool((void *)pool_addr, a2hi - pool_addr);
+			SYS_Report("[GODOT-WII] Reserved %.2fMB MEM2 large-alloc pool at %p\n",
+					(double)(a2hi - pool_addr) / 1048576.0, (void *)pool_addr);
+		}
+	}
+#endif
 	if (!pck) {
 #ifdef WII_ENABLED
 		SYS_Report("[GODOT-WII] No game.pck found (export a Godot project to boot.dol). Showing status screen.\n");
@@ -435,7 +487,11 @@ int main(int argc, char *argv[]) {
 		return 1;
 	}
 
-	if (Main::start() == EXIT_SUCCESS) {
+	int start_ret = Main::start();
+#ifdef WII_ENABLED
+	SYS_Report("[GODOT-WII] Main::start() returned %d (pool_free=%u)\n", start_ret, (unsigned)godot_wii_large_pool_free_bytes());
+#endif
+	if (start_ret == EXIT_SUCCESS) {
 #ifdef WII_ENABLED
 		SYS_Report("[GODOT-WII] Main::start() OK, entering os.run()\n");
 #endif

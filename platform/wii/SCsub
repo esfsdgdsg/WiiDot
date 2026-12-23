@@ -9,13 +9,14 @@ wii_files = [
     "os_wii.cpp",
     "audio_driver_wii.cpp",
     "wii_mote_singleton.cpp",
+    "wii_shader_tev.cpp",
 ]
 
-# Compile hot GX rendering and display loop files at -O2 for Broadway PPC750CL frame rate
+# Compile hot GX rendering, display loop, and effects files at -O3 for Broadway PPC750CL frame rate
 env_wii_hot = env.Clone()
 env_wii_hot["CCFLAGS"] = [f for f in env_wii_hot["CCFLAGS"] if f not in ("-Oz", "-Os")]
 env_wii_hot.Append(CCFLAGS=["-O3"])
-wii_hot_objs = env_wii_hot.Object(["display_server_wii.cpp", "gx_renderer_wii.cpp"])
+wii_hot_objs = env_wii_hot.Object(["display_server_wii.cpp", "gx_renderer_wii.cpp", "wii_effects.cpp"])
 
 prog = env.add_program("#bin/godot", wii_files + wii_hot_objs)
 

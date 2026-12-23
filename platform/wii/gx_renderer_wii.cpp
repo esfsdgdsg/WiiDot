@@ -295,7 +295,7 @@ bool GXRendererWii::initialize(const Config &p_config) {
 	if (!g_mesh_pool.base) {
 		uintptr_t a2lo = ((uintptr_t)SYS_GetArena2Lo() + 31u) & ~(uintptr_t)31u;
 		uintptr_t a2hi = (uintptr_t)SYS_GetArena2Hi() & ~(uintptr_t)31u;
-		size_t want = 7680u * 1024u;
+		size_t want = 2560u * 1024u;
 		if (a2hi > a2lo + want + 8u * 1024u * 1024u) {
 			uintptr_t pool_start = (a2hi - want) & ~(uintptr_t)31u;
 			SYS_SetArena2Hi((void *)pool_start);
@@ -1411,8 +1411,10 @@ return true;
 
 void GXRendererWii::sync_gpu() {
 #ifdef WII_ENABLED
-GX_DrawDone();
-g_gpu_frame_pending = false;
+	if (g_gpu_frame_pending) {
+		GX_DrawDone();
+		g_gpu_frame_pending = false;
+	}
 #endif
 _drain_trash_buf(g_trash_flip ? g_trash_b : g_trash_a, g_trash_prev_n);
 _drain_trash_buf(g_trash_flip ? g_trash_a : g_trash_b, g_trash_cur_n);
@@ -1691,7 +1693,7 @@ void GXRendererWii::draw_mesh_3d(const Transform3D &p_model_transform, const Vec
 		}
 	}
 
-	TexEntry *nte = (!is_performance_preset() && !p_mat.unshaded && p_mat.normal_texture_key != 0 && normal_light_buf) ? texture_cache.getptr(p_mat.normal_texture_key) : nullptr;
+	TexEntry *nte = (!is_performance_preset() && !p_mat.unshaded && p_mat.normal_texture_key != 0 && fabsf(p_mat.normal_scale) > 0.001f && normal_light_buf) ? texture_cache.getptr(p_mat.normal_texture_key) : nullptr;
 	if (nte) {
 		nte->last_used_frame = frame_counter;
 		GX_LoadTexObj(p_mat.nearest_filter ? &nte->tex_obj_near : &nte->tex_obj, GX_TEXMAP2);
@@ -1707,7 +1709,7 @@ void GXRendererWii::draw_mesh_3d(const Transform3D &p_model_transform, const Vec
 		GX_SetTexCoordGen(GX_TEXCOORD3, GX_TG_MTX2x4, GX_TG_NRM, GX_TEXMTX3);
 		num_texgens = MAX(num_texgens, 4);
 
-		float ns = CLAMP(p_mat.normal_scale * 0.28f, -0.95f, 0.95f);
+		float ns = CLAMP(p_mat.normal_scale * 0.35f, -0.95f, 0.95f);
 		f32 ind_mtx[2][3] = { { ns, 0.0f, 0.0f }, { 0.0f, ns, 0.0f } };
 		GX_SetIndTexMatrix(GX_ITM_0, ind_mtx, 0);
 		GX_SetIndTexOrder(GX_INDTEXSTAGE0, GX_TEXCOORD0, GX_TEXMAP2);
@@ -1718,9 +1720,10 @@ void GXRendererWii::draw_mesh_3d(const Transform3D &p_model_transform, const Vec
 		GX_SetTevSwapMode(st, GX_TEV_SWAP0, GX_TEV_SWAP0);
 		GX_SetTevOrder(st, GX_TEXCOORD3, GX_TEXMAP3, GX_COLORNULL);
 		GX_SetTevIndirect(st, GX_INDTEXSTAGE0, GX_ITF_8, GX_ITB_ST, GX_ITM_0, GX_ITW_OFF, GX_ITW_OFF, GX_FALSE, GX_FALSE, GX_ITBA_OFF);
-		// Perturbed surface shading: CPREV * TEXC (boosted slightly with CS_SCALE_2 or blended)
+		// Perturbed surface shading: CPREV * TEXC * 2x so neutral normal (0.5) stays 1.0x
+		// instead of double-darkening the lit surface.
 		GX_SetTevColorIn(st, GX_CC_ZERO, GX_CC_CPREV, GX_CC_TEXC, GX_CC_ZERO);
-		GX_SetTevColorOp(st, GX_TEV_ADD, GX_TB_ZERO, GX_CS_SCALE_1, GX_TRUE, GX_TEVPREV);
+		GX_SetTevColorOp(st, GX_TEV_ADD, GX_TB_ZERO, GX_CS_SCALE_2, GX_TRUE, GX_TEVPREV);
 		GX_SetTevAlphaIn(st, GX_CA_ZERO, GX_CA_ZERO, GX_CA_ZERO, GX_CA_APREV);
 		GX_SetTevAlphaOp(st, GX_TEV_ADD, GX_TB_ZERO, GX_CS_SCALE_1, GX_TRUE, GX_TEVPREV);
 	}
